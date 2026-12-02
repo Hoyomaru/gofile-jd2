@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GoFile → JD2
 // @namespace    gofile-jd2
-// @version      0.9.1
+// @version      0.10.0
 // @description  GoFile のページにツールバーを追加し、GoFile の URL を Click'n'Load で JDownloader 2 へ渡す。中身の取得とフォルダ構造の再現は JD2 の GoFile プラグインに任せる。
 // @author       Hoyomaru
 // @license      MIT
@@ -732,11 +732,154 @@
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // 自己診断：GoFile の部品と JD2 への接続を 1 つずつ確かめて一覧にする
+  //   GoFile の更新で動かなくなったとき、どこを直せばいいかを見るためのもの。
+  //   GoFile の画面部品が読めなくても出せるよう、表示は素の DOM で作る。
+  // ---------------------------------------------------------------------------
+  let startError = null; // start() が失敗した理由（boot で入れる）
+  const DIAG_ID = 'gm-jd-diag';
+
+  // 結果は { name, level: 'ok' | 'warn' | 'ng' | 'info', detail }。
+  //   ng: GoFile の仕様変更が疑われる / warn: 状況しだいで正常なこともある / info: 確かめなかった理由
+  function diagnosePage() {
+    const rows = [];
+    const row = (name, level, detail) => rows.push({ name, level, detail });
+    const onContentPage = /^\/d\/[^/?#]+/.test(location.pathname);
+
+    if (ui.toast) row('画面部品（/js/ui/menu.js・popup.js・toast.js）', 'ok', '読み込めた');
+    else if (startError) row('画面部品（/js/ui/menu.js・popup.js・toast.js）', 'ng', startError);
+    else row('画面部品（/js/ui/menu.js・popup.js・toast.js）', 'warn', 'まだ読み込み中（少し待ってからもう一度）');
+
+    if (!onContentPage) {
+      row('ページの中身', 'info', 'フォルダかファイルのページ（/d/…）で開くと、ファイル管理部分も確かめます');
+      return rows;
+    }
+
+    row('FileManager の捕捉（loadSeq）', fm ? 'ok' : 'ng', fm ? '捕捉できた' : '捕捉できない（コンストラクタが loadSeq を代入しなくなった？）');
+    if (!fm) return rows;
+
+    const st = fm.state;
+    const hasStatus = !!st && 'status' in st;
+    row('state.status', hasStatus ? (st.status === 'ready' ? 'ok' : 'warn') : 'ng', hasStatus ? `"${st.status}"` : 'state.status がない');
+    row('ファイル管理部分（#fm-root）', gofile.hasFileManagerRoot() ? 'ok' : 'ng', gofile.hasFileManagerRoot() ? 'ある' : '見つからない');
+
+    const bar = gofile.barState();
+    if (bar.ready) row('ツールバーを置く場所', 'ok', bar.fileView ? '#fm-root（単一ファイル）' : '#fm-toolbar（フォルダ）');
+    else row('ツールバーを置く場所', bar.problem ? 'ng' : 'warn', bar.problem ?? 'まだ準備ができていない（読み込み中・パスワード待ちなど）');
+
+    if (!gofile.isLoaded()) {
+      row('フォルダ情報（state.folder）', 'warn', 'まだ読めていない（読み込み中・パスワード待ちなら正常）');
+      return rows;
+    }
+    row('フォルダ情報（state.folder）', 'ok', '読めた');
+
+    const code = gofile.folderCode();
+    row('フォルダのコード（folder.code / params.contentId）', code ? 'ok' : 'ng', code ?? '分からない（「このフォルダ全体」が送れない）');
+
+    if (!st.fileView) {
+      const list = gofile.children();
+      const bad = list.filter((c) => !c?.id || !c?.type);
+      if (!list.length) row('一覧の項目（folder.children / contents / items）', 'warn', '0 件（空のフォルダなら正常）');
+      else if (bad.length) row('一覧の項目（folder.children / contents / items）', 'ng', `${list.length} 件中 ${bad.length} 件に id か type がない`);
+      else row('一覧の項目（folder.children / contents / items）', 'ok', `${list.length} 件`);
+
+      const folders = list.filter((c) => c?.type === 'folder');
+      if (folders.length) {
+        const noCode = folders.filter((c) => !c.code).length;
+        row('サブフォルダのコード（項目の code）', noCode ? 'ng' : 'ok', noCode ? `${folders.length} 件中 ${noCode} 件にない` : `${folders.length} 件ともある`);
+      }
+
+      const sel = st.selection;
+      const selOk = sel instanceof Set || (sel && typeof sel.size === 'number' && typeof sel[Symbol.iterator] === 'function');
+      row('選択（state.selection）', selOk ? 'ok' : 'ng', selOk ? `${sel.size} 件を選択中` : 'Set ではない（選択が数えられない）');
+    }
+
+    const pw = st.folder?.password;
+    if (pw === undefined) row('パスワードの印（folder.password）', 'warn', 'ない（パスワード付きでなければ正常なこともある）');
+    else row('パスワードの印（folder.password）', 'ok', pw === true ? 'パスワード付き' : `${pw}`);
+    const ids = gofile.folderIds().filter(Boolean);
+    row('パスワードを探す ID', ids.length ? 'ok' : 'warn', ids.length ? `${new Set(ids).size} 個` : 'ない（パスワードを JD2 に渡せない）');
+
+    return rows;
+  }
+
+  async function diagnoseJd2() {
+    const name = `JDownloader 2（${jdBase()}）`;
+    try {
+      const v = await jdCheck();
+      return { name, level: 'ok', detail: v ? `応答あり（${v}）` : '応答あり' };
+    } catch (e) {
+      return { name, level: 'ng', detail: e?.message || String(e) };
+    }
+  }
+
+  const DIAG_MARK = { ok: '✔', warn: '△', ng: '✖', info: '・' };
+  const DIAG_COLOR = { ok: '#86efac', warn: '#fcd34d', ng: '#fca5a5', info: '#cbd5e1' };
+  const diagText = (rows) =>
+    [`GoFile → JD2 v${typeof GM_info !== 'undefined' ? GM_info.script?.version : '?'} 自己診断（${location.href}）`, ...rows.map((r) => `${DIAG_MARK[r.level]} ${r.name}: ${r.detail}`)].join('\n');
+
+  function showDiagnosis(rows) {
+    document.getElementById(DIAG_ID)?.remove();
+    const ng = rows.filter((r) => r.level === 'ng').length;
+    const box = document.createElement('div');
+    box.id = DIAG_ID;
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'GoFile → JD2 の自己診断');
+    box.style.cssText =
+      'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:520px;max-height:80vh;overflow:auto;padding:12px 14px;' +
+      `border-radius:12px;background:#0f172a;border:1px solid ${ng ? '#f87171' : '#334155'};color:#e2e8f0;` +
+      'font:13px/1.6 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.4)';
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:600;margin-bottom:6px;padding-right:20px';
+    title.textContent = ng ? `GoFile → JD2 の自己診断：おかしいところが ${ng} つ` : 'GoFile → JD2 の自己診断：おかしいところは見つかりませんでした';
+    const list = document.createElement('div');
+    for (const r of rows) {
+      const line = document.createElement('div');
+      line.style.cssText = 'display:flex;gap:6px;word-break:break-all';
+      const mark = document.createElement('span');
+      mark.style.cssText = `color:${DIAG_COLOR[r.level]};flex:none`;
+      mark.textContent = DIAG_MARK[r.level];
+      const text = document.createElement('span');
+      text.textContent = `${r.name}：${r.detail}`;
+      line.append(mark, text);
+      list.appendChild(line);
+    }
+    const note = document.createElement('div');
+    note.style.cssText = 'margin-top:6px;color:#94a3b8;font-size:12px';
+    note.textContent = '✖ を直すときは README の「GoFile への依存点」を見てください。△ は読み込み中や空のフォルダでも出ます。';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = '結果をコピー';
+    copy.style.cssText = 'margin-top:8px;padding:4px 10px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer';
+    copy.onclick = () =>
+      navigator.clipboard.writeText(diagText(rows)).then(
+        () => (copy.textContent = 'コピーしました'),
+        () => (copy.textContent = 'コピーできませんでした'),
+      );
+    const close = document.createElement('button');
+    close.textContent = '×';
+    close.title = '閉じる';
+    close.setAttribute('aria-label', '閉じる');
+    close.style.cssText = 'position:absolute;top:6px;right:10px;background:none;border:0;color:#e2e8f0;font-size:18px;cursor:pointer';
+    close.onclick = () => box.remove();
+    box.append(title, list, note, copy, close);
+    document.body.appendChild(box);
+  }
+
+  async function runDiagnosis() {
+    const rows = diagnosePage();
+    rows.push(await diagnoseJd2());
+    console.log(LOG, diagText(rows));
+    document.body ? showDiagnosis(rows) : alert(diagText(rows));
+  }
+
   // Tampermonkey のメニューからも呼べるようにする（フォルダページ以外でも、GoFile の画面部品を読めなくても使える）
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('URL を指定して JDownloader 2 へ送る', runUrls);
     GM_registerMenuCommand('未送信の URL を送り直す', openQueue);
     GM_registerMenuCommand('設定', openSettings);
+    GM_registerMenuCommand('自己診断（GoFile の部品と JD2 への接続を確かめる）', runDiagnosis);
   }
 
   // ---------------------------------------------------------------------------
@@ -928,7 +1071,7 @@
         hookWarned = true;
         showBanner(
           'ツールバーを表示できません',
-          `GoFile の仕様が変わった可能性があります（${problem}）。Tampermonkey のメニューの「URL を指定して JDownloader 2 へ送る」は使えます。`,
+          `GoFile の仕様が変わった可能性があります（${problem}）。Tampermonkey のメニューの「URL を指定して JDownloader 2 へ送る」は使えます。どの部品が読めないかは、メニューの「自己診断」で一覧にできます。`,
         );
       }, 10000);
     }
@@ -964,12 +1107,13 @@
   }
 
   const boot = () =>
-    start().catch((e) =>
+    start().catch((e) => {
+      startError = e?.message || String(e);
       showBanner(
         '起動できませんでした',
-        `GoFile の仕様が変わった可能性があります。Tampermonkey のメニューから簡易版の「URL を指定して JDownloader 2 へ送る」と「設定」は使えます。詳細: ${e?.message || e}`,
-      ),
-    );
+        `GoFile の仕様が変わった可能性があります。Tampermonkey のメニューから簡易版の「URL を指定して JDownloader 2 へ送る」と「設定」は使えます。どの部品が読めないかは、メニューの「自己診断」で一覧にできます。詳細: ${startError}`,
+      );
+    });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
 })();
