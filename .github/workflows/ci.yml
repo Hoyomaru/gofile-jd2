@@ -1,0 +1,38 @@
+# push と pull request のたびに、ユーザースクリプトの構文と見出し（==UserScript==）をチェックする。
+# v で始まるタグ（例: v0.9.1）を push したときは、タグと @version がそろっているかも見る
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+      - name: 構文
+        run: node --check gofile-jd2.user.js
+      - name: 見出し（@version・@updateURL など）
+        run: |
+          node -e '
+            const src = require("fs").readFileSync("gofile-jd2.user.js", "utf8");
+            const head = src.match(/\/\/ ==UserScript==([\s\S]*?)\/\/ ==\/UserScript==/);
+            if (!head) { console.error("==UserScript== の見出しが見つかりません"); process.exit(1); }
+            const get = (k) => [...head[1].matchAll(new RegExp("^// @" + k + "\\s+(.+)$", "gm"))].map((m) => m[1].trim());
+            const fail = (msg) => { console.error(msg); process.exit(1); };
+            const [version] = get("version");
+            if (!version || !/^\d+\.\d+\.\d+$/.test(version)) fail("@version が無いか、形が正しくありません: " + version);
+            for (const k of ["name", "match", "grant", "downloadURL", "updateURL"]) if (!get(k).length) fail("@" + k + " がありません");
+            const ref = process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : null;
+            if (ref && ref !== "v" + version) fail("タグ " + ref + " と @version v" + version + " が違います");
+            console.log("見出し ok: v" + version);
+          '
