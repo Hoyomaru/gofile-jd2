@@ -97,6 +97,23 @@ GoFile の内部の仕組みを使っているので、GoFile の更新で壊れ
 - GoFile のスクリプトで `loadSeq` を検索し、FileManager のコンストラクタと `state` の中身を確かめる。
 - Console で `[GoFile→JD2]` の出力を見る。
 
+### gofile-tab-cleaner との約束
+
+JD2 へ送れたら、そのページに次の知らせを出します（`jdAdd` の最後）。[gofile-tab-cleaner](https://github.com/Hoyomaru/gofile-tab-cleaner) v0.7.0 以降の `content.js` が受け取り、そのコンテンツを「ダウンロード済み」として覚えて、次に開いたタブを閉じます。
+
+```js
+window.postMessage({ source: 'gofile-jd2', type: 'sent', urls: [/* 送った URL */] }, location.origin)
+```
+
+| 項目 | 決まり |
+|---|---|
+| 出すとき | JD2 が受け付けたときだけ（失敗・未送信に回したときは出さない） |
+| `urls` | JD2 に渡した URL そのもの。フォルダは `https://gofile.io/d/<コード>`、ファイルは `…/d/<フォルダ>#file=<ID>` |
+| 受け取る側の扱い | `#file=` 付きは覚えない（フォルダの一部だけ送ったときに、残りを取りに戻れなくならないように）。送ったタブ自身は閉じない |
+| 受け取る側の確かめ | 同じページ（`e.source === window`、同じ origin）から出たもので、`source`・`type`・`urls`（配列）がこの形のものだけ |
+
+形を変えるときは、gofile-tab-cleaner の `content.js`（受け取り）と `background.js` の `markDone`（URL から ID を取り出す）も一緒に直し、両方の README の版の条件を書き換えます。
+
 ## ライセンス
 
 [MIT](LICENSE)
