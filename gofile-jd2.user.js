@@ -187,16 +187,27 @@
   // 設定
   // ---------------------------------------------------------------------------
   const DEFAULT_JD_URL = 'http://127.0.0.1:9666';
-  const jdUrlSetting = () => GM_getValue('cfg.jdUrl') ?? DEFAULT_JD_URL;
-  const autoStartSetting = () => GM_getValue('cfg.autoStart') ?? true;
-  const closeTabSetting = () => GM_getValue('cfg.closeTab') ?? false;
+
+  // 設定の保存キーと既定値。設定を足すときはここと、設定画面（openSettings）と saveSettings に足す。
+  //   dirs は配列で持つ。v0.8 までは 1 つだけを文字列で legacy（cfg.dir）に持っていた。
+  const CFG = {
+    jdUrl: { key: 'cfg.jdUrl', def: DEFAULT_JD_URL },
+    autoStart: { key: 'cfg.autoStart', def: true },
+    closeTab: { key: 'cfg.closeTab', def: false },
+    dirs: { key: 'cfg.dirs', legacy: 'cfg.dir', def: [] },
+  };
+  const getCfg = (name) => GM_getValue(CFG[name].key) ?? CFG[name].def;
+  const setCfg = (name, value) => GM_setValue(CFG[name].key, value);
+
+  const jdUrlSetting = () => getCfg('jdUrl');
+  const autoStartSetting = () => getCfg('autoStart');
+  const closeTabSetting = () => getCfg('closeTab');
 
   // 保存先フォルダの一覧（1 行に 1 つ。| で区切っても可）。先頭が既定。空なら JD2 の既定の保存先。
   const parseDirs = (text) => [...new Set(String(text ?? '').split(/\r?\n|\|/).map((s) => s.trim()).filter(Boolean))];
-  //   v0.8 までは 1 つだけを cfg.dir に持っていたので、cfg.dirs が無ければそちらを読む。
   function dirsSetting() {
-    const v = GM_getValue('cfg.dirs');
-    return Array.isArray(v) ? parseDirs(v.join('\n')) : parseDirs(GM_getValue('cfg.dir'));
+    const v = GM_getValue(CFG.dirs.key);
+    return Array.isArray(v) ? parseDirs(v.join('\n')) : parseDirs(GM_getValue(CFG.dirs.legacy));
   }
 
   // 送り方を選ばずに送るときの保存先と開始方法
@@ -220,10 +231,10 @@
 
   // jdUrl は normalizeJdUrl を通した値を渡す
   function saveSettings({ jdUrl, autoStart, dirs, closeTab }) {
-    GM_setValue('cfg.jdUrl', jdUrl || DEFAULT_JD_URL);
-    GM_setValue('cfg.autoStart', !!autoStart);
-    GM_setValue('cfg.dirs', parseDirs(dirs));
-    GM_setValue('cfg.closeTab', !!closeTab);
+    setCfg('jdUrl', jdUrl || DEFAULT_JD_URL);
+    setCfg('autoStart', !!autoStart);
+    setCfg('dirs', parseDirs(dirs));
+    setCfg('closeTab', !!closeTab);
   }
 
   // ---------------------------------------------------------------------------
