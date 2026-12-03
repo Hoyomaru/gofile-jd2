@@ -25,13 +25,53 @@ async function uiModule(name) {
   return uiModules[name];
 }
 
+// ツールバーを作るのに足りるだけの偽の要素
+function fakeElement(tag) {
+  const e = {
+    tagName: String(tag).toUpperCase(),
+    id: '',
+    className: '',
+    textContent: '',
+    innerHTML: '',
+    isConnected: true,
+    children: [],
+    listeners: {},
+    attrs: {},
+    dataset: {},
+    style: {},
+    classList: { add: (...c) => (e.className += ` ${c.join(' ')}`) },
+    setAttribute: (k, v) => (e.attrs[k] = String(v)),
+    addEventListener: (type, fn) => (e.listeners[type] ??= []).push(fn),
+    append: (...c) => e.children.push(...c),
+    appendChild: (c) => (e.children.push(c), c),
+    prepend: (c) => e.children.unshift(c),
+    insertAdjacentElement: (_pos, c) => (e.inserted = c),
+    remove: () => (e.removed = true),
+    focus: () => {},
+  };
+  return e;
+}
+
+const findElement = (root, pred) => {
+  if (!root) return null;
+  if (pred(root)) return root;
+  for (const c of [...(root.children ?? []), root.inserted].filter(Boolean)) {
+    const hit = findElement(c, pred);
+    if (hit) return hit;
+  }
+  return null;
+};
+
 /**
  * @param {object} opts
  * @param {object} [opts.values]   GM_getValue の初期値
  * @param {boolean} [opts.withUi]  GoFile の画面部品を読み込めるようにする（false なら簡易版）
  * @param {(req, i) => void} [opts.respond]  GM_xmlhttpRequest への応答。省略すると 200 を返す
+ * @param {object} [opts.fileManager]  GoFile の FileManager の代わり（{ state, params }）。
+ *   渡すと loadSeq の捕捉を通してスクリプトに拾わせ、#fm-toolbar（単一ファイルなら #fm-root）を用意する
+ * @param {string} [opts.hash]  location.hash
  */
-export async function load({ values = {}, withUi = true, respond } = {}) {
+export async function load({ values = {}, withUi = true, respond, fileManager, hash = '' } = {}) {
   const store = structuredClone(values);
   const menu = {};
   const requests = [];
@@ -43,9 +83,16 @@ export async function load({ values = {}, withUi = true, respond } = {}) {
   const noop = () => {};
   const listeners = {}; // document.addEventListener で受けたもの（type ごと）
   const elements = {}; // document.getElementById が返すもの（テストで入れる）
+  const menus = []; // openMenu に渡されたもの
+
+  // GoFile のファイル管理部分（fileManager を渡したときだけ）
+  const fmRoot = fakeElement('div');
+  const fmToolbar = fakeElement('div');
+  const findById = (id) =>
+    elements[id] ?? findElement(fmToolbar, (e) => e.id === id && !e.removed) ?? findElement(fmRoot, (e) => e.id === id && !e.removed);
 
   globalThis.__gofileUi = {
-    openMenu: noop,
+    openMenu: (o) => menus.push(o),
     popupOpen: (o) => popups.push(o),
     toast: (message, o) => notices.push({ message, type: o?.type }),
   };
@@ -60,15 +107,16 @@ export async function load({ values = {}, withUi = true, respond } = {}) {
       requests.push(req);
       (respond ?? ((r) => r.onload({ status: 200, responseText: '' })))(req, requests.length - 1);
     },
-    location: { href: 'https://gofile.io/d/abc', origin: 'https://gofile.io', pathname: '/d/abc', hash: '' },
+    location: { href: `https://gofile.io/d/abc${hash}`, origin: 'https://gofile.io', pathname: '/d/abc', hash },
     document: {
       readyState: 'complete',
       addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
       body: null,
       forms,
       documentElement: {},
-      getElementById: (id) => elements[id] ?? null,
-      querySelector: () => null,
+      getElementById: (id) => findById(id) ?? null,
+      querySelector: (sel) => (fileManager ? ({ '#fm-root': fmRoot, '#fm-toolbar': fmToolbar }[sel] ?? null) : null),
+      createElement: fakeElement,
     },
     window: { postMessage: noop, close: noop },
     MutationObserver: class {
@@ -95,6 +143,13 @@ export async function load({ values = {}, withUi = true, respond } = {}) {
     },
   });
   script.runInNewContext(ctx);
+  // GoFile の FileManager のコンストラクタと同じく loadSeq を代入して、スクリプトに捕捉させる
+  //   （unsafeWindow.Object がこの realm の Object なので、ここで作ったオブジェクトで捕まる）
+  let fm = null;
+  if (fileManager) {
+    fm = { root: { isConnected: true }, destroyed: false, params: { contentId: 'abc' }, ...fileManager };
+    fm.loadSeq = 0;
+  }
   for (let i = 0; i < 5; i++) await tick(); // start() の import を待つ
 
   const sentBodies = () => requests.map((r) => Object.fromEntries(new URLSearchParams(r.data ?? '')));
@@ -119,6 +174,19 @@ export async function load({ values = {}, withUi = true, respond } = {}) {
     setConfirm: (v) => (confirmAnswer = v),
     // メニューの「URL を指定して…」を開く
     openUrlForm: () => menu['URL を指定して JDownloader 2 へ送る'](),
+    fm,
+    // 置かれたツールバー（無ければ null）
+    bar: () => findById('gm-jd-bar'),
+    // ツールバーの「JD2 へ送る」を押して、メニューの項目（ラベルで始まるもの）を押す。onClick の戻り値を返す
+    clickSendMenu: (label) => {
+      const btn = findElement(findById('gm-jd-bar'), (e) => e.attrs?.['aria-label'] === 'JD2 へ送る');
+      if (!btn) throw new Error('ツールバーの「JD2 へ送る」がありません');
+      for (const fn of btn.listeners.click ?? []) fn({ currentTarget: btn });
+      const item = menus.at(-1).items().find((i) => i.label?.startsWith(label));
+      if (!item) throw new Error(`メニューの項目がありません: ${label}`);
+      if (item.disabled) return 'disabled';
+      return item.onClick();
+    },
   };
 }
 

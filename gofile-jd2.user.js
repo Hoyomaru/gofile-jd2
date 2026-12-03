@@ -813,7 +813,7 @@
             <input name="closeTab" type="checkbox" ${closeTabSetting() ? 'checked' : ''}>
             「このフォルダ全体」「このファイル」で送れたらタブを閉じる
           </label>
-          <button type="button" data-gm-act="test" class="w-full rounded-lg border border-sky-500 px-3 py-2 text-sky-400 hover:bg-sky-500/10">接続テスト</button>
+          <button type="button" data-gm-act="test" class="w-full rounded-lg border border-sky-500 px-3 py-2 text-sky-400 hover:bg-white/5">接続テスト</button>
         </form>`,
       actions: [
         { label: 'キャンセル', variant: 'ghost' },
@@ -970,7 +970,22 @@
     close.onclick = () => box.remove();
     box.append(title, list, note, copy, close);
     document.body.appendChild(box);
+    close.focus();
   }
+
+  // 自己診断の一覧は Esc でも閉じる。開いている間の Esc はこれだけに使い、GoFile（選択の解除やポップアップを閉じる）には渡さない。
+  document.addEventListener(
+    'keydown',
+    (ev) => {
+      if (ev.key !== 'Escape' || ev.isComposing) return;
+      const box = document.getElementById(DIAG_ID);
+      if (!box) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      box.remove();
+    },
+    true,
+  );
 
   async function runDiagnosis() {
     const rows = diagnosePage();
@@ -1009,32 +1024,37 @@
 
     // どれも opts（保存先・開始方法・タブを閉じるか）を省くと設定の値で送る。
     // ページでパスワードを入れていれば、それも渡す。
+    // 送り始めたら true、送らなかったら（知らせを出して）false を返す。
+    const refuse = (message, type) => {
+      notify(message, type);
+      return false;
+    };
 
     // 単一ファイルのページ：表示中のファイル
     function sendCurrentFile(opts = {}) {
-      if (!gofile.isLoaded()) return notify(NOT_LOADED, 'error');
+      if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const url = gofile.currentFileUrl();
-      if (!url) return notify(NO_CODE, 'error');
-      send([url], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
+      if (!url) return refuse(NO_CODE, 'error');
+      return send([url], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
     }
 
     // フォルダのページ：表示中のフォルダ全体
     function sendCurrentFolder(opts = {}) {
-      if (!gofile.isLoaded()) return notify(NOT_LOADED, 'error');
+      if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const code = gofile.folderCode();
-      if (!code) return notify(NO_CODE, 'error');
-      send([gofileUrl(code)], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
+      if (!code) return refuse(NO_CODE, 'error');
+      return send([gofileUrl(code)], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
     }
 
     // フォルダのページ：選択した項目（続けてほかの項目も選ぶことがあるので、タブは閉じない）
     function sendSelected(opts = {}) {
-      if (!gofile.isLoaded()) return notify(NOT_LOADED, 'error');
+      if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const entries = gofile.selectedEntries();
-      if (!entries.length) return notify('項目が選択されていません', 'warning');
+      if (!entries.length) return refuse('項目が選択されていません', 'warning');
       const folderCode = gofile.folderCode();
       const urls = entries.map((c) => gofile.entryUrl(c, folderCode)).filter(Boolean);
       if (urls.length < entries.length) notify(`URL が分からない項目 ${entries.length - urls.length} 件は送っていません`, 'warning');
-      if (urls.length) send(urls, { password: pagePassword(), ...opts, closeTab: false });
+      return urls.length ? send(urls, { password: pagePassword(), ...opts, closeTab: false }) : false;
     }
 
     // 送るもの・保存先・開始方法・タブを閉じるかを選んで送る
@@ -1072,16 +1092,16 @@
           {
             label: '送る',
             variant: 'primary',
-            // 送信中なら閉じずに残す（選んだ保存先などをやり直さずに済むように）
+            // 送れなかったとき（送信中・選択が外れた・読み込み前など）は閉じずに残す
+            //   （選んだ保存先などをやり直さずに、送るものを選び直したり少し待って押し直したりできるように）
             onClick: () => {
               if (busy()) return false;
               const els = document.forms[CHOOSE_FORM_ID]?.elements;
               if (!els) return notify('入力欄を読み取れませんでした。送っていません', 'error');
               const opts = readSendOptions(els);
-              const target = els.target?.value;
-              if (target === 'file') sendCurrentFile(opts);
-              else if (target === 'folder') sendCurrentFolder(opts);
-              else if (target === 'selected') sendSelected(opts);
+              const action = { file: sendCurrentFile, folder: sendCurrentFolder, selected: sendSelected }[els.target?.value];
+              if (!action) return refuse('送るものを選んでください', 'warning');
+              return action(opts);
             },
           },
         ],
@@ -1137,10 +1157,10 @@
           items: () => [
             { type: 'label', label: 'JDownloader 2 へ送る' },
             ...(fileView
-              ? [{ label: 'このファイル', icon: 'file', onClick: () => sendCurrentFile() }]
+              ? [{ label: 'このファイル', icon: 'file', onClick: () => void sendCurrentFile() }]
               : [
-                  { label: `選択した項目${sel ? `（${sel}）` : ''}`, icon: 'list-checks', disabled: !sel, onClick: () => sendSelected() },
-                  { label: 'このフォルダ全体', icon: 'folder-tree', onClick: () => sendCurrentFolder() },
+                  { label: `選択した項目${sel ? `（${sel}）` : ''}`, icon: 'list-checks', disabled: !sel, onClick: () => void sendSelected() },
+                  { label: 'このフォルダ全体', icon: 'folder-tree', onClick: () => void sendCurrentFolder() },
                 ]),
             { label: 'URL を指定して…', icon: 'link', onClick: () => runUrls() },
             { type: 'separator' },
