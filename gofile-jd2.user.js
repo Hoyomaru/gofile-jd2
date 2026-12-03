@@ -329,6 +329,16 @@
     return res.text.match(/version\s*=\s*'([^']*)'/)?.[1] ?? '';
   }
 
+  // 保存先フォルダの中の、パッケージ名（GoFile のフォルダ名）のフォルダ。
+  //   区切り文字は保存先に書かれているものに合わせる（Windows なら \、Linux・macOS なら /）。
+  //   JD2 は dir の区切りを直さないので、Linux・macOS の JD2 に \ を渡すと「Downloads\名前」という
+  //   1 つのフォルダになってしまう。区切りが書かれていなければ / にする（Java は Windows でも / を受け付ける）。
+  function packageDir(dir) {
+    if (/<jd:/i.test(dir)) return dir;
+    const sep = dir.match(/[\\/]/)?.[0] ?? '/';
+    return `${dir.replace(/[\\/]+$/, '')}${sep}<jd:packagename>`;
+  }
+
   // /flash/add は autostart を受け付けないので、autostart を扱える /flashgot へ送る。
   //   autostart=1 でリンクグラバーの確認を飛ばしてダウンロードを開始する（"1" 以外は無効扱い）。
   //   パスワードは URL と同じ行数で並べる（dpass: ダウンロード用、apass: 解凍用）。
@@ -346,7 +356,7 @@
   async function jdAdd(urls, { password, dir, autoStart }) {
     const body = new URLSearchParams({ urls: urls.join('\n'), referer: location.href, source: location.href });
     if (autoStart) body.set('autostart', '1');
-    if (dir) body.set('dir', /<jd:/i.test(dir) ? dir : `${dir.replace(/[\\/]+$/, '')}\\<jd:packagename>`);
+    if (dir) body.set('dir', packageDir(dir));
     if (password) {
       const lines = urls.map(() => password).join('\n');
       body.set('dpass', lines);
