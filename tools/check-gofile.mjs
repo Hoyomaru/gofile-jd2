@@ -21,7 +21,11 @@ const MAX_MODULES = 400;
 //   class="… ${cond ? 'a' : 'b'}" のような式の中は、引用符の中の文字列だけをクラスとみなす。
 export function scriptClasses(src) {
   const out = new Set();
-  const add = (text) => text.split(/\s+/).filter(Boolean).forEach((c) => out.add(c));
+  const add = (text) =>
+    text
+      .split(/\s+/)
+      .filter(Boolean)
+      .forEach((c) => out.add(c));
   const quoted = (text) => [...text.matchAll(/'([^']*)'/g)].map((m) => m[1]).join(' ');
   for (const m of src.matchAll(/\bclass="([^"]*)"/g)) add(m[1].replace(/\$\{([^}]*)\}/g, (_, expr) => ` ${quoted(expr)} `));
   for (const m of src.matchAll(/\.className\s*=\s*([^;\n]+)/g)) add(quoted(m[1]));
@@ -63,7 +67,9 @@ export async function crawl(fetchText, entries) {
 // ---------------------------------------------------------------------------
 
 const exportsName = (src, name) =>
-  new RegExp(`export\\s+(?:async\\s+)?function\\s+${name}\\b|export\\s+(?:const|let|var)\\s+${name}\\b|export\\s*\\{[^}]*\\b${name}\\b`).test(src ?? '');
+  new RegExp(
+    `export\\s+(?:async\\s+)?function\\s+${name}\\b|export\\s+(?:const|let|var)\\s+${name}\\b|export\\s*\\{[^}]*\\b${name}\\b`,
+  ).test(src ?? '');
 
 // Tailwind の書き方で、CSS にそのクラスのセレクタがあるか（.flex が .flex-1 に当たらないよう、直後も見る）
 export function cssHasClass(css, cls) {
@@ -96,21 +102,38 @@ export function checkGofile({ modules, css, icons, userscript }) {
   row('/js/ui/toast.js の toast', exportsName(toast, 'toast'), toast ? 'export を探した' : '読めない');
   row('popup の onClick が false を返すと閉じない', /onClick\?\.\([^)]*\)\s*===\s*false/.test(popup), 'onClick?.(…) === false');
   row("openMenu の項目の種類 'label'・'separator'", /'label'/.test(menu) && /'separator'/.test(menu), '');
-  row('toast の type（success / warning / error）', ['success', 'warning', 'error'].every((t) => toast.includes(t)), '');
+  row(
+    'toast の type（success / warning / error）',
+    ['success', 'warning', 'error'].every((t) => toast.includes(t)),
+    '',
+  );
 
   // FileManager
   const fmEntry = [...modules].find(([, src]) => /\bclass\s+FileManager\b/.test(src));
   const fm = fmEntry?.[1] ?? '';
   row('FileManager のクラス', !!fmEntry, fmEntry ? fmEntry[0] : 'class FileManager が見つからない');
   if (fmEntry) {
-    row('コンストラクタで this.loadSeq = 0 を代入（捕捉に使う）', /this\.loadSeq\s*=\s*0\b/.test(fm) && !/^\s*loadSeq\s*=/m.test(fm),
-      /^\s*loadSeq\s*=/m.test(fm) ? 'クラスフィールドになっている（セッターを通らない）' : '');
+    row(
+      'コンストラクタで this.loadSeq = 0 を代入（捕捉に使う）',
+      /this\.loadSeq\s*=\s*0\b/.test(fm) && !/^\s*loadSeq\s*=/m.test(fm),
+      /^\s*loadSeq\s*=/m.test(fm) ? 'クラスフィールドになっている（セッターを通らない）' : '',
+    );
     const state = fm.match(/this\.state\s*=\s*\{([\s\S]*?)\n\s*\};/)?.[1] ?? '';
-    const missing = ['status', 'gate', 'folderId', 'folder', 'fileView', 'items', 'selection'].filter((k) => !new RegExp(`^\\s*${k}\\s*:`, 'm').test(state));
-    row('state の項目（status・gate・folderId・folder・fileView・items・selection）', state && !missing.length, missing.length ? `ない: ${missing.join(', ')}` : '');
+    const missing = ['status', 'gate', 'folderId', 'folder', 'fileView', 'items', 'selection'].filter(
+      (k) => !new RegExp(`^\\s*${k}\\s*:`, 'm').test(state),
+    );
+    row(
+      'state の項目（status・gate・folderId・folder・fileView・items・selection）',
+      state && !missing.length,
+      missing.length ? `ない: ${missing.join(', ')}` : '',
+    );
     row('state.selection が Set', /selection\s*:\s*new\s+Set\b/.test(state), '');
     row("state.status = 'ready'", /state\.status\s*=\s*'ready'/.test(fm), '');
-    row('this.root・this.params・this.destroyed', ['root', 'params', 'destroyed'].every((k) => new RegExp(`this\\.${k}\\s*=`).test(fm)), '');
+    row(
+      'this.root・this.params・this.destroyed',
+      ['root', 'params', 'destroyed'].every((k) => new RegExp(`this\\.${k}\\s*=`).test(fm)),
+      '',
+    );
     row('params.contentId', /params\.contentId/.test(fm), '');
     row('folder.children（一覧の項目）', /\.children\b/.test(fm), '');
     row('folder.password === true（パスワード付きの印）', /\.password\s*===\s*true/.test(fm), '');
@@ -121,7 +144,11 @@ export function checkGofile({ modules, css, icons, userscript }) {
   row('#fm-root', /id=["']fm-root["']/.test(all), '');
   row('#fm-toolbar', /id=["']fm-toolbar["']/.test(all), '');
   const pwForm = all.match(/<form[^>]*data-fm="password"[\s\S]{0,600}?<\/form>/)?.[0] ?? '';
-  row('パスワード入力欄（form[data-fm="password"] の password 欄）', /name="password"/.test(pwForm), pwForm ? '' : 'form[data-fm="password"] が見つからない');
+  row(
+    'パスワード入力欄（form[data-fm="password"] の password 欄）',
+    /name="password"/.test(pwForm),
+    pwForm ? '' : 'form[data-fm="password"] が見つからない',
+  );
 
   // CSS のクラス
   const classes = [...scriptClasses(userscript)];
@@ -131,7 +158,11 @@ export function checkGofile({ modules, css, icons, userscript }) {
   // メニューのアイコン
   const iconNames = [...scriptIcons(userscript)];
   const noIcon = iconNames.filter((n) => !new RegExp(`[{,]${pascal(n)}:`).test(icons));
-  row(`メニューのアイコン（${iconNames.length} 個）`, icons && !noIcon.length, noIcon.length ? `GoFile の lucide に無い: ${noIcon.join(' ')}` : '');
+  row(
+    `メニューのアイコン（${iconNames.length} 個）`,
+    icons && !noIcon.length,
+    noIcon.length ? `GoFile の lucide に無い: ${noIcon.join(' ')}` : '',
+  );
 
   return rows;
 }
@@ -149,9 +180,13 @@ async function main() {
   const userscript = fs.readFileSync(new URL('../gofile-jd2.user.js', import.meta.url), 'utf8');
   const html = (await fetchText('/')) ?? '';
   const scripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((m) => new URL(m[1], ORIGIN).pathname);
-  const sheets = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"|<link[^>]*href="([^"]+\.css[^"]*)"/g)].map((m) => new URL(m[1] ?? m[2], ORIGIN).pathname);
+  const sheets = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"|<link[^>]*href="([^"]+\.css[^"]*)"/g)].map(
+    (m) => new URL(m[1] ?? m[2], ORIGIN).pathname,
+  );
 
-  const entries = [...new Set([...scripts.filter((p) => p.startsWith('/js/')), '/js/app.js', '/js/ui/menu.js', '/js/ui/popup.js', '/js/ui/toast.js'])];
+  const entries = [
+    ...new Set([...scripts.filter((p) => p.startsWith('/js/')), '/js/app.js', '/js/ui/menu.js', '/js/ui/popup.js', '/js/ui/toast.js']),
+  ];
   const modules = await crawl(fetchText, entries);
   const css = (await Promise.all([...new Set(sheets)].map(fetchText))).join('\n');
   const iconPath = scripts.find((p) => /lucide/i.test(p)) ?? '/assets/vendor/lucide.min.js';
@@ -163,11 +198,19 @@ async function main() {
   console.log(`GoFile の依存点（${new Date().toISOString()}、モジュール ${modules.size} 個・CSS ${css.length} 文字を読んだ）`);
   console.log(lines.join('\n'));
   if (process.env.GITHUB_STEP_SUMMARY) {
-    const md = ['## GoFile の依存点', '', '| | 項目 | 詳細 |', '|---|---|---|', ...rows.map((r) => `| ${r.ok ? '✔' : '✖'} | ${r.name} | ${r.detail} |`)];
+    const md = [
+      '## GoFile の依存点',
+      '',
+      '| | 項目 | 詳細 |',
+      '|---|---|---|',
+      ...rows.map((r) => `| ${r.ok ? '✔' : '✖'} | ${r.name} | ${r.detail} |`),
+    ];
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md.join('\n')}\n`);
   }
   if (ng.length) {
-    console.error(`\n✖ が ${ng.length} つあります。README の「GoFile への依存点」を見て、gofile-jd2.user.js の gofile オブジェクトなどを直してください。`);
+    console.error(
+      `\n✖ が ${ng.length} つあります。README の「GoFile への依存点」を見て、gofile-jd2.user.js の gofile オブジェクトなどを直してください。`,
+    );
     process.exitCode = 1;
   }
 }

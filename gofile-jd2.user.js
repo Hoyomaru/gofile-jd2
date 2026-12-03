@@ -100,7 +100,7 @@
       const folder = fm?.state?.folder;
       const c = folder?.children ?? folder?.contents ?? {};
       const list = Array.isArray(c) ? c : Object.values(c);
-      return list.length ? list : fm?.state?.items ?? [];
+      return list.length ? list : (fm?.state?.items ?? []);
     },
 
     selectedEntries() {
@@ -204,7 +204,14 @@
   const closeTabSetting = () => getCfg('closeTab');
 
   // 保存先フォルダの一覧（1 行に 1 つ。| で区切っても可）。先頭が既定。空なら JD2 の既定の保存先。
-  const parseDirs = (text) => [...new Set(String(text ?? '').split(/\r?\n|\|/).map((s) => s.trim()).filter(Boolean))];
+  const parseDirs = (text) => [
+    ...new Set(
+      String(text ?? '')
+        .split(/\r?\n|\|/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
   function dirsSetting() {
     const v = GM_getValue(CFG.dirs.key);
     return Array.isArray(v) ? parseDirs(v.join('\n')) : parseDirs(GM_getValue(CFG.dirs.legacy));
@@ -261,7 +268,9 @@
     const all = loadPasswords();
     const t = Date.now();
     for (const id of new Set(ids)) if (typeof id === 'string' && id) all[id] = { p: password, t };
-    const kept = Object.entries(all).sort((a, b) => b[1].t - a[1].t).slice(0, PW_MAX);
+    const kept = Object.entries(all)
+      .sort((a, b) => b[1].t - a[1].t)
+      .slice(0, PW_MAX);
     GM_setValue(PW_KEY, Object.fromEntries(kept));
   }
 
@@ -325,9 +334,10 @@
         onload: (r) => resolve({ ok: r.status >= 200 && r.status < 300, status: r.status, text: r.responseText || '' }),
         // offline: JD2 に届かなかった（未送信として取っておく対象）
         onerror: () =>
-          reject(Object.assign(new Error('接続できません（JDownloader 2 は起動していますか？ アドレスは正しいですか？）'), { offline: true })),
-        ontimeout: () =>
-          reject(new Error('JDownloader 2 から応答がありません（JD2 に「許可」の確認が出ていないか見てください）')),
+          reject(
+            Object.assign(new Error('接続できません（JDownloader 2 は起動していますか？ アドレスは正しいですか？）'), { offline: true }),
+          ),
+        ontimeout: () => reject(new Error('JDownloader 2 から応答がありません（JD2 に「許可」の確認が出ていないか見てください）')),
         // 中断されたときも必ず決着させる（決着しないと「送信中」のまま次の送信を受け付けなくなる）。
         //   JD2 に届いている可能性があるので、タイムアウトと同じく未送信には取っておかない。
         onabort: () => reject(new Error('通信が中断されました（JDownloader 2 に追加されているか確かめてください）')),
@@ -335,11 +345,15 @@
     });
   }
 
-  const jdBase = (url) => String(url ?? jdUrlSetting()).trim().replace(/\/+$/, '');
+  const jdBase = (url) =>
+    String(url ?? jdUrlSetting())
+      .trim()
+      .replace(/\/+$/, '');
 
   async function jdCheck(url) {
     const res = await gmRequest('GET', `${jdBase(url)}/jdcheck.js`);
-    if (!res.ok || !/jdownloader\s*=\s*true/.test(res.text)) throw new Error(res.ok ? 'JDownloader 2 の応答ではありません' : `HTTP ${res.status}`);
+    if (!res.ok || !/jdownloader\s*=\s*true/.test(res.text))
+      throw new Error(res.ok ? 'JDownloader 2 の応答ではありません' : `HTTP ${res.status}`);
     return res.text.match(/version\s*=\s*'([^']*)'/)?.[1] ?? '';
   }
 
@@ -493,7 +507,14 @@
   const queueUrlCount = (q = loadQueue()) => q.reduce((n, e) => n + e.urls.length, 0);
 
   function enqueue(urls, { password, dir, autoStart }) {
-    const entry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), urls, password: password || '', dir: dir || '', autoStart: !!autoStart };
+    const entry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      at: Date.now(),
+      urls,
+      password: password || '',
+      dir: dir || '',
+      autoStart: !!autoStart,
+    };
     const key = (e) => JSON.stringify([e.urls, e.password, e.dir, e.autoStart]);
     const q = loadQueue();
     if (!q.some((e) => key(e) === key(entry))) q.push(entry);
@@ -526,10 +547,7 @@
     }
     const left = queueUrlCount();
     if (!error) return notify(`未送信だった ${sent} 件の URL を JDownloader 2 へ送りました`, 'success');
-    notify(
-      `${sent ? `${sent} 件は送りましたが、` : ''}残りの ${left} 件を送れませんでした: ${error.message}`,
-      'error',
-    );
+    notify(`${sent ? `${sent} 件は送りましたが、` : ''}残りの ${left} 件を送れませんでした: ${error.message}`, 'error');
   }
 
   function discardQueue() {
@@ -555,7 +573,8 @@
       const n = dropQueued(btn.dataset.id);
       const list = btn.closest(`#${QUEUE_LIST_ID}`);
       btn.closest('li')?.remove();
-      if (list && !list.querySelector('[data-gm-act="drop"]')) list.outerHTML = '<p class="text-sm text-slate-400">未送信の URL はありません</p>';
+      if (list && !list.querySelector('[data-gm-act="drop"]'))
+        list.outerHTML = '<p class="text-sm text-slate-400">未送信の URL はありません</p>';
       if (n) notify(`未送信の URL ${n} 件を破棄しました`, 'success');
     },
     true,
@@ -580,7 +599,10 @@
           ...(e.password ? ['パスワードあり'] : []),
           ...(e.passwordExpired ? ['パスワードは 24 時間たったので消しました'] : []),
         ];
-        const urls = e.urls.slice(0, SHOW).map((u) => `<li class="truncate">${escapeHtml(u)}</li>`).join('');
+        const urls = e.urls
+          .slice(0, SHOW)
+          .map((u) => `<li class="truncate">${escapeHtml(u)}</li>`)
+          .join('');
         const more = e.urls.length > SHOW ? `<li class="text-slate-500">ほか ${e.urls.length - SHOW} 件</li>` : '';
         return `<li class="space-y-1">
                   <div class="flex items-start gap-2">
@@ -861,7 +883,11 @@
       return rows;
     }
 
-    row('FileManager の捕捉（loadSeq）', fm ? 'ok' : 'ng', fm ? '捕捉できた' : '捕捉できない（コンストラクタが loadSeq を代入しなくなった？）');
+    row(
+      'FileManager の捕捉（loadSeq）',
+      fm ? 'ok' : 'ng',
+      fm ? '捕捉できた' : '捕捉できない（コンストラクタが loadSeq を代入しなくなった？）',
+    );
     if (!fm) return rows;
 
     const st = fm.state;
@@ -871,7 +897,8 @@
 
     const bar = gofile.barState();
     if (bar.ready) row('ツールバーを置く場所', 'ok', bar.fileView ? '#fm-root（単一ファイル）' : '#fm-toolbar（フォルダ）');
-    else row('ツールバーを置く場所', bar.problem ? 'ng' : 'warn', bar.problem ?? 'まだ準備ができていない（読み込み中・パスワード待ちなど）');
+    else
+      row('ツールバーを置く場所', bar.problem ? 'ng' : 'warn', bar.problem ?? 'まだ準備ができていない（読み込み中・パスワード待ちなど）');
 
     if (!gofile.isLoaded()) {
       row('フォルダ情報（state.folder）', 'warn', 'まだ読めていない（読み込み中・パスワード待ちなら正常）');
@@ -886,13 +913,18 @@
       const list = gofile.children();
       const bad = list.filter((c) => !c?.id || !c?.type);
       if (!list.length) row('一覧の項目（folder.children / contents / items）', 'warn', '0 件（空のフォルダなら正常）');
-      else if (bad.length) row('一覧の項目（folder.children / contents / items）', 'ng', `${list.length} 件中 ${bad.length} 件に id か type がない`);
+      else if (bad.length)
+        row('一覧の項目（folder.children / contents / items）', 'ng', `${list.length} 件中 ${bad.length} 件に id か type がない`);
       else row('一覧の項目（folder.children / contents / items）', 'ok', `${list.length} 件`);
 
       const folders = list.filter((c) => c?.type === 'folder');
       if (folders.length) {
         const noCode = folders.filter((c) => !c.code).length;
-        row('サブフォルダのコード（項目の code）', noCode ? 'ng' : 'ok', noCode ? `${folders.length} 件中 ${noCode} 件にない` : `${folders.length} 件ともある`);
+        row(
+          'サブフォルダのコード（項目の code）',
+          noCode ? 'ng' : 'ok',
+          noCode ? `${folders.length} 件中 ${noCode} 件にない` : `${folders.length} 件ともある`,
+        );
       }
 
       const sel = st.selection;
@@ -922,7 +954,10 @@
   const DIAG_MARK = { ok: '✔', warn: '△', ng: '✖', info: '・' };
   const DIAG_COLOR = { ok: '#86efac', warn: '#fcd34d', ng: '#fca5a5', info: '#cbd5e1' };
   const diagText = (rows) =>
-    [`GoFile → JD2 v${typeof GM_info !== 'undefined' ? GM_info.script?.version : '?'} 自己診断（${location.href}）`, ...rows.map((r) => `${DIAG_MARK[r.level]} ${r.name}: ${r.detail}`)].join('\n');
+    [
+      `GoFile → JD2 v${typeof GM_info !== 'undefined' ? GM_info.script?.version : '?'} 自己診断（${location.href}）`,
+      ...rows.map((r) => `${DIAG_MARK[r.level]} ${r.name}: ${r.detail}`),
+    ].join('\n');
 
   function showDiagnosis(rows) {
     document.getElementById(DIAG_ID)?.remove();
@@ -937,7 +972,9 @@
       'font:13px/1.6 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.4)';
     const title = document.createElement('div');
     title.style.cssText = 'font-weight:600;margin-bottom:6px;padding-right:20px';
-    title.textContent = ng ? `GoFile → JD2 の自己診断：おかしいところが ${ng} つ` : 'GoFile → JD2 の自己診断：おかしいところは見つかりませんでした';
+    title.textContent = ng
+      ? `GoFile → JD2 の自己診断：おかしいところが ${ng} つ`
+      : 'GoFile → JD2 の自己診断：おかしいところは見つかりませんでした';
     const list = document.createElement('div');
     for (const r of rows) {
       const line = document.createElement('div');
@@ -956,7 +993,8 @@
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.textContent = '結果をコピー';
-    copy.style.cssText = 'margin-top:8px;padding:4px 10px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer';
+    copy.style.cssText =
+      'margin-top:8px;padding:4px 10px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer';
     copy.onclick = () =>
       navigator.clipboard.writeText(diagText(rows)).then(
         () => (copy.textContent = 'コピーしました'),
@@ -1148,27 +1186,37 @@
       pending.title = 'JDownloader 2 に接続できず、まだ送れていない URL';
       pending.addEventListener('click', openQueue);
 
-      const sendButton = iconButton(ICON.send, 'JD2 へ送る', (ev) => {
-        const sel = gofile.selectionCount();
-        const left = queueUrlCount();
-        ui.openMenu({
-          anchor: ev.currentTarget,
-          placement: 'bottom-end',
-          items: () => [
-            { type: 'label', label: 'JDownloader 2 へ送る' },
-            ...(fileView
-              ? [{ label: 'このファイル', icon: 'file', onClick: () => void sendCurrentFile() }]
-              : [
-                  { label: `選択した項目${sel ? `（${sel}）` : ''}`, icon: 'square-check-big', disabled: !sel, onClick: () => void sendSelected() },
-                  { label: 'このフォルダ全体', icon: 'folder-tree', onClick: () => void sendCurrentFolder() },
-                ]),
-            { label: 'URL を指定して…', icon: 'link', onClick: () => runUrls() },
-            { type: 'separator' },
-            { label: '保存先などを選んで送る…', icon: 'folder-cog', onClick: () => openChooser(fileView) },
-            ...(left ? [{ label: `未送信の URL（${left}）…`, icon: 'rotate-cw', onClick: () => openQueue() }] : []),
-          ],
-        });
-      }, true);
+      const sendButton = iconButton(
+        ICON.send,
+        'JD2 へ送る',
+        (ev) => {
+          const sel = gofile.selectionCount();
+          const left = queueUrlCount();
+          ui.openMenu({
+            anchor: ev.currentTarget,
+            placement: 'bottom-end',
+            items: () => [
+              { type: 'label', label: 'JDownloader 2 へ送る' },
+              ...(fileView
+                ? [{ label: 'このファイル', icon: 'file', onClick: () => void sendCurrentFile() }]
+                : [
+                    {
+                      label: `選択した項目${sel ? `（${sel}）` : ''}`,
+                      icon: 'square-check-big',
+                      disabled: !sel,
+                      onClick: () => void sendSelected(),
+                    },
+                    { label: 'このフォルダ全体', icon: 'folder-tree', onClick: () => void sendCurrentFolder() },
+                  ]),
+              { label: 'URL を指定して…', icon: 'link', onClick: () => runUrls() },
+              { type: 'separator' },
+              { label: '保存先などを選んで送る…', icon: 'folder-cog', onClick: () => openChooser(fileView) },
+              ...(left ? [{ label: `未送信の URL（${left}）…`, icon: 'rotate-cw', onClick: () => openQueue() }] : []),
+            ],
+          });
+        },
+        true,
+      );
 
       row.append(title, spacer, pending, sendButton, iconButton(ICON.gear, '設定', openSettings));
       bar.appendChild(row);
