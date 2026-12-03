@@ -1,0 +1,6 @@
+# git blame で読み飛ばすコミット（書式だけを変えたもの）。
+#   GitHub の blame はこのファイルを自動で読む。手元では次を一度実行しておく:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Prettier を入れて JS を整形する（書式だけ） (#7)
+6c469a6ad70d3906b80bbe3fdf102e5cd371be74
