@@ -61,6 +61,15 @@
   // ---------------------------------------------------------------------------
   const gofileUrl = (code) => `https://gofile.io/d/${code}`;
 
+  // GoFile のコード（フォルダの短いコード・UUID の ID・#file= のファイル ID）の形。
+  //   英数字とハイフンだけ。URL を読むところはどこもこれを使い、「区切り以外なら何でも」では取らない
+  //   （文中の URL の後ろの 」 ） . 、 などがコードに混ざり、JD2 に壊れた URL が渡るため）。
+  const CODE = '[A-Za-z0-9-]+';
+  const CODE_RE = new RegExp(`^${CODE}$`);
+  // GoFile の URL。続きのパス・クエリは / か ? で始まるときだけ読み飛ばす（カンマなどで並べた次の URL を食わない）
+  const GOFILE_URL_RE = new RegExp(`gofile\\.io/d/(${CODE})(?:[/?][^#\\s,、，」』）)>\\]"']*)?(#file=${CODE})?`, 'gi');
+  const CONTENT_PATH_RE = new RegExp(`^/d/(${CODE})(?:/|$)`);
+
   const gofile = {
     // ツールバーを置けるかどうかと、置けないときの理由。
     //   problem は GoFile の仕様変更が疑われる理由だけ。読み込み中・パスワード入力待ちなど
@@ -122,9 +131,9 @@
     // 単一ファイル表示のページの URL。ページの URL が /d/<コード> の形でなければ null
     //   ハッシュに #file=<ID> があれば残し、それ以外のクエリ・ハッシュは落とす。
     currentFileUrl() {
-      const code = location.pathname.match(/^\/d\/([^/?#]+)/)?.[1];
+      const code = location.pathname.match(CONTENT_PATH_RE)?.[1];
       if (!code) return null;
-      return gofileUrl(code) + (location.hash.match(/^#file=[A-Za-z0-9-]+/)?.[0] ?? '');
+      return gofileUrl(code) + (location.hash.match(new RegExp(`^#file=${CODE}`))?.[0] ?? '');
     },
   };
 
@@ -271,16 +280,16 @@
   //   個別ファイルの URL（…/d/<フォルダ>#file=<ID>）は #file= を残して、そのファイルだけを送る。
   //   URL を含まない行は、ID だけの行（英数字とハイフンで 5 文字以上）なら ID とみなす。
   //   どちらでもない空でない行は skipped に数える。
+  //   コードの形は CODE（英数字とハイフン）に限る。URL の後ろに続く記号はコードに含めない。
   function parseGofileUrls(text) {
     const urls = [];
     let skipped = 0;
     for (const line of String(text).split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const found = [...line.matchAll(/gofile\.io\/d\/([^/?#\s]+)[^#\s]*(#file=[A-Za-z0-9-]+)?/gi)].map(
-        (m) => gofileUrl(m[1]) + (m[2] ?? ''),
-      );
+      const id = line.trim();
+      if (!id) continue;
+      const found = [...line.matchAll(GOFILE_URL_RE)].map((m) => gofileUrl(m[1]) + (m[2] ?? ''));
       if (found.length) urls.push(...found);
-      else if (/^\s*[A-Za-z0-9-]{5,}\s*$/.test(line)) urls.push(gofileUrl(line.trim()));
+      else if (id.length >= 5 && CODE_RE.test(id)) urls.push(gofileUrl(id));
       else skipped++;
     }
     return { urls: [...new Set(urls)], skipped };
@@ -745,7 +754,7 @@
   function diagnosePage() {
     const rows = [];
     const row = (name, level, detail) => rows.push({ name, level, detail });
-    const onContentPage = /^\/d\/[^/?#]+/.test(location.pathname);
+    const onContentPage = CONTENT_PATH_RE.test(location.pathname);
 
     if (ui.toast) row('画面部品（/js/ui/menu.js・popup.js・toast.js）', 'ok', '読み込めた');
     else if (startError) row('画面部品（/js/ui/menu.js・popup.js・toast.js）', 'ng', startError);
