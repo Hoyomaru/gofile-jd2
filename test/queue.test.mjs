@@ -54,13 +54,18 @@ test('期限を過ぎた項目を送り直すと、パスワードは渡さな�
 
 test('一覧の「破棄」でその項目だけを消す', async () => {
   const t = await load({
-    values: { queue: [entry('a', ['https://gofile.io/d/Aaa111', 'https://gofile.io/d/Aaa222']), entry('b', ['https://gofile.io/d/Bbb111'])] },
+    values: {
+      queue: [entry('a', ['https://gofile.io/d/Aaa111', 'https://gofile.io/d/Aaa222']), entry('b', ['https://gofile.io/d/Bbb111'])],
+    },
   });
   t.menu['未送信の URL を送り直す']();
   assert.match(t.popups.at(-1).content, /data-gm-act="drop" data-id="a"/);
   const { btn, removed, list } = dropButton('a');
   await t.fire('click', { target: btn });
-  assert.deepEqual(t.store.queue.map((e) => e.id), ['b']);
+  assert.deepEqual(
+    t.store.queue.map((e) => e.id),
+    ['b'],
+  );
   assert.deepEqual(removed, ['li'], '一覧からその行を消す');
   assert.equal(list.outerHTML, null, 'ほかの項目が残っていれば一覧はそのまま');
   assert.ok(t.notices.some((n) => n.type === 'success' && /2 件を破棄しました/.test(n.message)));

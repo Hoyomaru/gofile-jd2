@@ -7,7 +7,10 @@ import { checkGofile, scriptClasses, scriptIcons, cssHasClass, relativeImports, 
 const goodModules = () =>
   new Map([
     ['/js/ui/menu.js', `export function openMenu({ anchor, items }) { if (item.type === 'label') {} if (item.type === 'separator') {} }`],
-    ['/js/ui/popup.js', `function open(o) { const keepOpen = action.onClick?.(handle) === false; }\nexport const popup = { open, closeAll };`],
+    [
+      '/js/ui/popup.js',
+      `function open(o) { const keepOpen = action.onClick?.(handle) === false; }\nexport const popup = { open, closeAll };`,
+    ],
     ['/js/ui/toast.js', `export function toast(input, options = {}) { const t = { success: 1, warning: 2, error: 3 }; }`],
     [
       '/js/files/manager.js',
@@ -31,7 +34,10 @@ const goodModules = () =>
   async unlockFolder(p) { rememberFolderPassword([this.params.contentId, this.state.gate?.contentId], h); }
 }`,
     ],
-    ['/js/files/templates.js', `'<div id="fm-root"></div><div id="fm-toolbar"></div><form data-fm="password"><input type="password" name="password"></form>'`],
+    [
+      '/js/files/templates.js',
+      `'<div id="fm-root"></div><div id="fm-toolbar"></div><form data-fm="password"><input type="password" name="password"></form>'`,
+    ],
   ]);
 
 const userscript = `
@@ -52,7 +58,10 @@ test('今の GoFile と同じ形ならすべて ✔', () => {
 
 test('loadSeq がクラスフィールドになったら ✖（セッターで捕まえられない）', () => {
   const modules = goodModules();
-  modules.set('/js/files/manager.js', modules.get('/js/files/manager.js').replace('export class FileManager {', 'export class FileManager {\n  loadSeq = 0;'));
+  modules.set(
+    '/js/files/manager.js',
+    modules.get('/js/files/manager.js').replace('export class FileManager {', 'export class FileManager {\n  loadSeq = 0;'),
+  );
   const rows = checkGofile({ modules, css, icons, userscript });
   assert.deepEqual(failed(rows), ['コンストラクタで this.loadSeq = 0 を代入（捕捉に使う）']);
 });
@@ -75,7 +84,10 @@ test('state の項目が減ったら、どれが無いかを出す', () => {
 test('#fm-toolbar やパスワード入力欄が無くなったら ✖', () => {
   const modules = goodModules();
   modules.set('/js/files/templates.js', `'<div id="fm-root"></div>'`);
-  assert.deepEqual(failed(checkGofile({ modules, css, icons, userscript })), ['#fm-toolbar', 'パスワード入力欄（form[data-fm="password"] の password 欄）']);
+  assert.deepEqual(failed(checkGofile({ modules, css, icons, userscript })), [
+    '#fm-toolbar',
+    'パスワード入力欄（form[data-fm="password"] の password 欄）',
+  ]);
 });
 
 test('GoFile の CSS に無いクラスと、同梱の lucide に無いアイコンを挙げる', () => {
@@ -93,12 +105,24 @@ test('cssHasClass は Tailwind の書き方を読み、前方一致では当て�
 });
 
 test('ユーザースクリプトからクラスとアイコンを取り出す（式の中は引用符の中だけ）', () => {
-  assert.deepEqual([...scriptClasses(userscript)].sort(), ['btn-secondary', 'flex', 'icon-btn', 'max-w-3xl', 'mx-auto', 'text-sky-400', 'text-slate-300', 'w-full']);
+  assert.deepEqual([...scriptClasses(userscript)].sort(), [
+    'btn-secondary',
+    'flex',
+    'icon-btn',
+    'max-w-3xl',
+    'mx-auto',
+    'text-sky-400',
+    'text-slate-300',
+    'w-full',
+  ]);
   assert.deepEqual([...scriptIcons(userscript)], ['folder-tree', 'link-2']);
 });
 
 test('相対の import（静的・動的）をたどってモジュールを集める', async () => {
-  assert.deepEqual(relativeImports(`import { a } from './a.js';\nimport './b.js';\nconst c = () => import('../c.js');\nimport x from 'https://cdn/x.js';`), ['./a.js', './b.js', '../c.js']);
+  assert.deepEqual(
+    relativeImports(`import { a } from './a.js';\nimport './b.js';\nconst c = () => import('../c.js');\nimport x from 'https://cdn/x.js';`),
+    ['./a.js', './b.js', '../c.js'],
+  );
   const site = {
     '/js/app.js': `import { r } from './pages/index.js';`,
     '/js/pages/index.js': `const files = () => import('./files.js');`,

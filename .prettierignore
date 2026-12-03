@@ -1,0 +1,6 @@
+# Prettier は JS（*.js・*.mjs）にだけ使う。README などの文章や YAML は手で整える
+.claude/
+*.md
+*.yml
+*.yaml
+*.json

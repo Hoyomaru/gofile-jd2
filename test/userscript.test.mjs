@@ -54,7 +54,11 @@ test('#file= 付きの URL はファイルだけを送り、クエリやパス�
   const t = await load();
   await submitUrlForm(
     t,
-    ['https://gofile.io/d/AbC123#file=0f1e2d3c-aaaa-bbbb', 'https://gofile.io/d/Def456/?x=1#file=zz9', 'https://gofile.io/d/Ghi789?x=1#other'].join('\n'),
+    [
+      'https://gofile.io/d/AbC123#file=0f1e2d3c-aaaa-bbbb',
+      'https://gofile.io/d/Def456/?x=1#file=zz9',
+      'https://gofile.io/d/Ghi789?x=1#other',
+    ].join('\n'),
   );
   assert.deepEqual(sentUrls(t), [
     ['https://gofile.io/d/AbC123#file=0f1e2d3c-aaaa-bbbb', 'https://gofile.io/d/Def456#file=zz9', 'https://gofile.io/d/Ghi789'],
@@ -138,7 +142,10 @@ test('通信が中断されても「送信中」のまま固まらず、失敗�
     respond: (r, i) => (i === 0 ? r.onabort?.() : r.onload({ status: 200, responseText: '' })),
   });
   await submitUrlForm(t, 'https://gofile.io/d/AbC123');
-  assert.ok(t.notices.some((n) => n.type === 'error' && /送信に失敗しました/.test(n.message)), '失敗を知らせる');
+  assert.ok(
+    t.notices.some((n) => n.type === 'error' && /送信に失敗しました/.test(n.message)),
+    '失敗を知らせる',
+  );
   await submitUrlForm(t, 'https://gofile.io/d/Def456');
   assert.equal(t.requests.length, 2, '次の送信ができる');
   assert.equal((t.store.queue ?? []).length, 0, '中断は未送信に取っておかない（JD2 には届いている可能性がある）');

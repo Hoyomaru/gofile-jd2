@@ -182,7 +182,10 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
       const btn = findElement(findById('gm-jd-bar'), (e) => e.attrs?.['aria-label'] === 'JD2 へ送る');
       if (!btn) throw new Error('ツールバーの「JD2 へ送る」がありません');
       for (const fn of btn.listeners.click ?? []) fn({ currentTarget: btn });
-      const item = menus.at(-1).items().find((i) => i.label?.startsWith(label));
+      const item = menus
+        .at(-1)
+        .items()
+        .find((i) => i.label?.startsWith(label));
       if (!item) throw new Error(`メニューの項目がありません: ${label}`);
       if (item.disabled) return 'disabled';
       return item.onClick();

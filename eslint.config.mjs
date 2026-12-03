@@ -31,18 +31,45 @@ const readonly = (names) => Object.fromEntries(names.map((n) => [n, 'readonly'])
 
 // ブラウザで使っているもの
 const browser = readonly([
-  'window', 'document', 'location', 'navigator', 'console', 'alert', 'confirm', 'prompt',
-  'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'MutationObserver', 'URL', 'URLSearchParams',
+  'window',
+  'document',
+  'location',
+  'navigator',
+  'console',
+  'alert',
+  'confirm',
+  'prompt',
+  'setTimeout',
+  'clearTimeout',
+  'requestAnimationFrame',
+  'MutationObserver',
+  'URL',
+  'URLSearchParams',
 ]);
 
 // Tampermonkey / Violentmonkey が渡すもの（@grant に書いたもの）
 const userscript = readonly([
-  'GM_getValue', 'GM_setValue', 'GM_xmlhttpRequest', 'GM_registerMenuCommand', 'GM_addValueChangeListener', 'GM_info',
+  'GM_getValue',
+  'GM_setValue',
+  'GM_xmlhttpRequest',
+  'GM_registerMenuCommand',
+  'GM_addValueChangeListener',
+  'GM_info',
   'unsafeWindow',
 ]);
 
 // Node で使っているもの（テストと tools/）
-const node = readonly(['console', 'process', 'fetch', 'setTimeout', 'clearTimeout', 'URL', 'URLSearchParams', 'structuredClone', 'globalThis']);
+const node = readonly([
+  'console',
+  'process',
+  'fetch',
+  'setTimeout',
+  'clearTimeout',
+  'URL',
+  'URLSearchParams',
+  'structuredClone',
+  'globalThis',
+]);
 
 export default [
   { ignores: ['.claude/'] },
