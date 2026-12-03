@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GoFile → JD2
 // @namespace    gofile-jd2
-// @version      0.10.0
+// @version      0.10.1
 // @description  GoFile のページにツールバーを追加し、GoFile の URL を Click'n'Load で JDownloader 2 へ渡す。中身の取得とフォルダ構造の再現は JD2 の GoFile プラグインに任せる。
 // @author       Hoyomaru
 // @license      MIT
@@ -60,6 +60,15 @@
   //   GoFile の仕様変更で壊れたときは、まずここを直す。
   // ---------------------------------------------------------------------------
   const gofileUrl = (code) => `https://gofile.io/d/${code}`;
+
+  // GoFile のコード（フォルダの短いコード・UUID の ID・#file= のファイル ID）の形。
+  //   英数字とハイフンだけ。URL を読むところはどこもこれを使い、「区切り以外なら何でも」では取らない
+  //   （文中の URL の後ろの 」 ） . 、 などがコードに混ざり、JD2 に壊れた URL が渡るため）。
+  const CODE = '[A-Za-z0-9-]+';
+  const CODE_RE = new RegExp(`^${CODE}$`);
+  // GoFile の URL。続きのパス・クエリは / か ? で始まるときだけ読み飛ばす（カンマなどで並べた次の URL を食わない）
+  const GOFILE_URL_RE = new RegExp(`gofile\\.io/d/(${CODE})(?:[/?][^#\\s,、，」』）)>\\]"']*)?(#file=${CODE})?`, 'gi');
+  const CONTENT_PATH_RE = new RegExp(`^/d/(${CODE})(?:/|$)`);
 
   const gofile = {
     // ツールバーを置けるかどうかと、置けないときの理由。
@@ -122,9 +131,9 @@
     // 単一ファイル表示のページの URL。ページの URL が /d/<コード> の形でなければ null
     //   ハッシュに #file=<ID> があれば残し、それ以外のクエリ・ハッシュは落とす。
     currentFileUrl() {
-      const code = location.pathname.match(/^\/d\/([^/?#]+)/)?.[1];
+      const code = location.pathname.match(CONTENT_PATH_RE)?.[1];
       if (!code) return null;
-      return gofileUrl(code) + (location.hash.match(/^#file=[A-Za-z0-9-]+/)?.[0] ?? '');
+      return gofileUrl(code) + (location.hash.match(new RegExp(`^#file=${CODE}`))?.[0] ?? '');
     },
   };
 
@@ -271,16 +280,16 @@
   //   個別ファイルの URL（…/d/<フォルダ>#file=<ID>）は #file= を残して、そのファイルだけを送る。
   //   URL を含まない行は、ID だけの行（英数字とハイフンで 5 文字以上）なら ID とみなす。
   //   どちらでもない空でない行は skipped に数える。
+  //   コードの形は CODE（英数字とハイフン）に限る。URL の後ろに続く記号はコードに含めない。
   function parseGofileUrls(text) {
     const urls = [];
     let skipped = 0;
     for (const line of String(text).split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const found = [...line.matchAll(/gofile\.io\/d\/([^/?#\s]+)[^#\s]*(#file=[A-Za-z0-9-]+)?/gi)].map(
-        (m) => gofileUrl(m[1]) + (m[2] ?? ''),
-      );
+      const id = line.trim();
+      if (!id) continue;
+      const found = [...line.matchAll(GOFILE_URL_RE)].map((m) => gofileUrl(m[1]) + (m[2] ?? ''));
       if (found.length) urls.push(...found);
-      else if (/^\s*[A-Za-z0-9-]{5,}\s*$/.test(line)) urls.push(gofileUrl(line.trim()));
+      else if (id.length >= 5 && CODE_RE.test(id)) urls.push(gofileUrl(id));
       else skipped++;
     }
     return { urls: [...new Set(urls)], skipped };
@@ -308,6 +317,9 @@
           reject(Object.assign(new Error('接続できません（JDownloader 2 は起動していますか？ アドレスは正しいですか？）'), { offline: true })),
         ontimeout: () =>
           reject(new Error('JDownloader 2 から応答がありません（JD2 に「許可」の確認が出ていないか見てください）')),
+        // 中断されたときも必ず決着させる（決着しないと「送信中」のまま次の送信を受け付けなくなる）。
+        //   JD2 に届いている可能性があるので、タイムアウトと同じく未送信には取っておかない。
+        onabort: () => reject(new Error('通信が中断されました（JDownloader 2 に追加されているか確かめてください）')),
       });
     });
   }
@@ -318,6 +330,16 @@
     const res = await gmRequest('GET', `${jdBase(url)}/jdcheck.js`);
     if (!res.ok || !/jdownloader\s*=\s*true/.test(res.text)) throw new Error(res.ok ? 'JDownloader 2 の応答ではありません' : `HTTP ${res.status}`);
     return res.text.match(/version\s*=\s*'([^']*)'/)?.[1] ?? '';
+  }
+
+  // 保存先フォルダの中の、パッケージ名（GoFile のフォルダ名）のフォルダ。
+  //   区切り文字は保存先に書かれているものに合わせる（Windows なら \、Linux・macOS なら /）。
+  //   JD2 は dir の区切りを直さないので、Linux・macOS の JD2 に \ を渡すと「Downloads\名前」という
+  //   1 つのフォルダになってしまう。区切りが書かれていなければ / にする（Java は Windows でも / を受け付ける）。
+  function packageDir(dir) {
+    if (/<jd:/i.test(dir)) return dir;
+    const sep = dir.match(/[\\/]/)?.[0] ?? '/';
+    return `${dir.replace(/[\\/]+$/, '')}${sep}<jd:packagename>`;
   }
 
   // /flash/add は autostart を受け付けないので、autostart を扱える /flashgot へ送る。
@@ -337,7 +359,7 @@
   async function jdAdd(urls, { password, dir, autoStart }) {
     const body = new URLSearchParams({ urls: urls.join('\n'), referer: location.href, source: location.href });
     if (autoStart) body.set('autostart', '1');
-    if (dir) body.set('dir', /<jd:/i.test(dir) ? dir : `${dir.replace(/[\\/]+$/, '')}\\<jd:packagename>`);
+    if (dir) body.set('dir', packageDir(dir));
     if (password) {
       const lines = urls.map(() => password).join('\n');
       body.set('dpass', lines);
@@ -356,6 +378,13 @@
   let sending = false;
   const BUSY = '前の送信がまだ終わっていません。少し待ってください';
 
+  // 送信中なら知らせて true。送り始める入口はどれも最初にこれで確かめる。
+  function busy() {
+    if (!sending) return false;
+    notify(BUSY, 'warning');
+    return true;
+  }
+
   // 送れたあとにこのタブを閉じる。トーストを少し見せてから閉じる。
   //   スクリプトが開いたのではないタブはブラウザが閉じさせないことがあるので、閉じられなければ知らせる。
   function closeTabSoon() {
@@ -368,12 +397,18 @@
   }
 
   // opts: { password, dir, autoStart, closeTab }。省略したものは設定の値（closeTab は閉じない）。
-  async function send(urls, opts = {}) {
-    if (sending) return notify(BUSY, 'warning');
-    const o = { password: '', closeTab: false, ...defaultSendOptions(), ...opts };
+  //   受け付けたら true、送信中で受け付けなかったら false を、その場で（同期で）返す。
+  //   ポップアップの onClick はこの値を返し、受け付けなかったときは閉じずに入力を残す。
+  function send(urls, opts = {}) {
+    if (busy()) return false;
     sending = true;
-    notify(`${urls.length} 件の URL を JDownloader 2 へ送信中…`);
+    void deliver(urls, { password: '', closeTab: false, ...defaultSendOptions(), ...opts });
+    return true;
+  }
+
+  async function deliver(urls, o) {
     try {
+      notify(`${urls.length} 件の URL を JDownloader 2 へ送信中…`);
       await jdAdd(urls, o);
       notify(
         `${urls.length} 件の URL を JDownloader 2 へ送りました。${o.password ? 'パスワードも渡しています。' : ''}` +
@@ -398,16 +433,16 @@
     }
   }
 
-  // テキストから URL を取り出して送る。送るものが無ければ false。
+  // テキストから URL を取り出して送る。送るものが無いか、送信中で受け付けなかったら false。
   function sendText(text, opts) {
+    if (busy()) return false;
     const { urls, skipped } = parseGofileUrls(text);
     if (!urls.length) {
       notify('GoFile の URL が見つかりません', 'warning');
       return false;
     }
     if (skipped) notify(`URL として読み取れなかった行 ${skipped} 件は送っていません`, 'warning');
-    send(urls, opts);
-    return true;
+    return send(urls, opts);
   }
 
   // ---------------------------------------------------------------------------
@@ -441,7 +476,7 @@
 
   // 取っておいた送信を古い順に送り直す。JD2 にまだ接続できなければそこでやめる。
   async function resendQueue() {
-    if (sending) return notify(BUSY, 'warning');
+    if (busy()) return;
     const q = loadQueue();
     if (!q.length) return notify('未送信の URL はありません', 'success');
     sending = true;
@@ -515,7 +550,15 @@
           },
         },
         { label: '閉じる', variant: 'ghost' },
-        { label: '送り直す', variant: 'primary', onClick: () => void resendQueue() },
+        {
+          label: '送り直す',
+          variant: 'primary',
+          // 送信中なら閉じずに残す（少し待ってからもう一度押せるように）
+          onClick: () => {
+            if (busy()) return false;
+            void resendQueue();
+          },
+        },
       ],
     });
   }
@@ -745,7 +788,7 @@
   function diagnosePage() {
     const rows = [];
     const row = (name, level, detail) => rows.push({ name, level, detail });
-    const onContentPage = /^\/d\/[^/?#]+/.test(location.pathname);
+    const onContentPage = CONTENT_PATH_RE.test(location.pathname);
 
     if (ui.toast) row('画面部品（/js/ui/menu.js・popup.js・toast.js）', 'ok', '読み込めた');
     else if (startError) row('画面部品（/js/ui/menu.js・popup.js・toast.js）', 'ng', startError);
@@ -967,7 +1010,9 @@
           {
             label: '送る',
             variant: 'primary',
+            // 送信中なら閉じずに残す（選んだ保存先などをやり直さずに済むように）
             onClick: () => {
+              if (busy()) return false;
               const els = document.forms[CHOOSE_FORM_ID]?.elements;
               if (!els) return notify('入力欄を読み取れませんでした。送っていません', 'error');
               const opts = readSendOptions(els);

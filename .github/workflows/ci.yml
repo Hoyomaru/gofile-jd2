@@ -1,4 +1,4 @@
-# push と pull request のたびに、ユーザースクリプトの構文と見出し（==UserScript==）をチェックする。
+# push と pull request のたびに、ユーザースクリプトの構文・テスト・見出し（==UserScript==）をチェックする。
 # v で始まるタグ（例: v0.9.1）を push したときは、タグと @version がそろっているかも見る
 name: CI
 
@@ -21,6 +21,9 @@ jobs:
           node-version: '24.x'
       - name: 構文
         run: node --check gofile-jd2.user.js
+      - name: テスト
+        # GoFile の画面部品（/js/ui/*.js の動的 import）を差し替えるのに vm のモジュール機能を使う
+        run: node --experimental-vm-modules --test 'test/**/*.test.mjs'
       - name: 見出し（@version・@updateURL など）
         run: |
           node -e '
