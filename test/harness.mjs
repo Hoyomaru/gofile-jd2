@@ -39,7 +39,10 @@ export async function load({ values = {}, withUi = true, respond } = {}) {
   const popups = []; // popup.open に渡されたもの
   const forms = {};
   let promptAnswer = null;
+  let confirmAnswer = true;
   const noop = () => {};
+  const listeners = {}; // document.addEventListener で受けたもの（type ごと）
+  const elements = {}; // document.getElementById が返すもの（テストで入れる）
 
   globalThis.__gofileUi = {
     openMenu: noop,
@@ -60,11 +63,11 @@ export async function load({ values = {}, withUi = true, respond } = {}) {
     location: { href: 'https://gofile.io/d/abc', origin: 'https://gofile.io', pathname: '/d/abc', hash: '' },
     document: {
       readyState: 'complete',
-      addEventListener: noop,
+      addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
       body: null,
       forms,
       documentElement: {},
-      getElementById: () => null,
+      getElementById: (id) => elements[id] ?? null,
       querySelector: () => null,
     },
     window: { postMessage: noop, close: noop },
@@ -74,7 +77,7 @@ export async function load({ values = {}, withUi = true, respond } = {}) {
     requestAnimationFrame: noop,
     prompt: () => promptAnswer,
     alert: (message) => notices.push({ message, type: 'alert' }),
-    confirm: () => true,
+    confirm: () => confirmAnswer,
     URL,
     URLSearchParams,
     setTimeout,
@@ -103,11 +106,17 @@ export async function load({ values = {}, withUi = true, respond } = {}) {
     notices,
     popups,
     forms,
+    elements,
     sentBodies,
     tick: async (n = 5) => {
       for (let i = 0; i < n; i++) await tick();
     },
+    // document に届いたことにしてイベントを渡す（ev は target・key などを持つ偽物でよい）
+    fire: async (type, ev) => {
+      for (const fn of listeners[type] ?? []) await fn({ preventDefault: noop, stopPropagation: noop, ...ev });
+    },
     setPrompt: (v) => (promptAnswer = v),
+    setConfirm: (v) => (confirmAnswer = v),
     // メニューの「URL を指定して…」を開く
     openUrlForm: () => menu['URL を指定して JDownloader 2 へ送る'](),
   };

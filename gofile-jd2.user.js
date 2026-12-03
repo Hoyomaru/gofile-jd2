@@ -461,13 +461,28 @@
   //   JD2 に接続できなかった（起動していないなど）ときの送信を取っておき、あとでまとめて送り直す。
   //   JD2 が応答して断った場合や、応答が無かった（タイムアウト。JD2 の許可ダイアログ待ちのことが多く、
   //   許可すれば追加される）場合は取っておかない。
+  //   パスワードは、ページで入れたものと同じく取っておいてから 24 時間（PW_TTL）で消す。
+  //   URL・保存先・開始方法は残すので、そのあと送り直すと JD2 の GoFile プラグインがパスワードを聞いてくる。
   // ---------------------------------------------------------------------------
   const QUEUE_KEY = 'queue';
+  const QUEUE_LIST_ID = 'gm-jd-queue';
   let onQueueChange = () => {}; // ツールバーができたら差し替える
 
   function loadQueue() {
-    const q = GM_getValue(QUEUE_KEY);
-    return Array.isArray(q) ? q.filter((e) => e && Array.isArray(e.urls) && e.urls.length) : [];
+    const raw = GM_getValue(QUEUE_KEY);
+    if (!Array.isArray(raw)) return [];
+    const now = Date.now();
+    let expired = false;
+    const q = raw
+      .filter((e) => e && Array.isArray(e.urls) && e.urls.length)
+      .map((e) => {
+        if (!e.password || (typeof e.at === 'number' && now - e.at < PW_TTL)) return e;
+        expired = true;
+        return { ...e, password: '', passwordExpired: true };
+      });
+    // 件数は変わらないので onQueueChange は呼ばない
+    if (expired) GM_setValue(QUEUE_KEY, q);
+    return q;
   }
 
   function saveQueue(q) {
@@ -522,6 +537,30 @@
     notify('未送信の URL を破棄しました', 'success');
   }
 
+  // 取っておいた送信を 1 つだけ破棄する。破棄した URL の件数を返す（見つからなければ 0）。
+  function dropQueued(id) {
+    const q = loadQueue();
+    const hit = q.find((e) => e.id === id);
+    if (!hit) return 0;
+    saveQueue(q.filter((e) => e.id !== id));
+    return hit.urls.length;
+  }
+
+  // 未送信の一覧の「破棄」ボタン。popup の描画タイミングに左右されないよう、document で一度だけ受ける。
+  document.addEventListener(
+    'click',
+    (ev) => {
+      const btn = ev.target?.closest?.(`#${QUEUE_LIST_ID} [data-gm-act="drop"]`);
+      if (!btn) return;
+      const n = dropQueued(btn.dataset.id);
+      const list = btn.closest(`#${QUEUE_LIST_ID}`);
+      btn.closest('li')?.remove();
+      if (list && !list.querySelector('[data-gm-act="drop"]')) list.outerHTML = '<p class="text-sm text-slate-400">未送信の URL はありません</p>';
+      if (n) notify(`未送信の URL ${n} 件を破棄しました`, 'success');
+    },
+    true,
+  );
+
   // 未送信の一覧。GoFile の画面部品が無いときは confirm で送り直すかだけを聞く。
   function openQueue() {
     const q = loadQueue();
@@ -539,10 +578,16 @@
           `保存先: ${e.dir || 'JD2 の既定'}`,
           e.autoStart ? '自動で開始' : 'リンクグラバーで止める',
           ...(e.password ? ['パスワードあり'] : []),
+          ...(e.passwordExpired ? ['パスワードは 24 時間たったので消しました'] : []),
         ];
         const urls = e.urls.slice(0, SHOW).map((u) => `<li class="truncate">${escapeHtml(u)}</li>`).join('');
         const more = e.urls.length > SHOW ? `<li class="text-slate-500">ほか ${e.urls.length - SHOW} 件</li>` : '';
-        return `<li class="space-y-1"><div class="text-xs text-slate-400">${escapeHtml(meta.join(' ・ '))}</div>
+        return `<li class="space-y-1">
+                  <div class="flex items-start gap-2">
+                    <div class="flex-1 text-xs text-slate-400">${escapeHtml(meta.join(' ・ '))}</div>
+                    <button type="button" data-gm-act="drop" data-id="${escapeHtml(e.id)}"
+                            class="btn-secondary shrink-0 rounded-lg px-2 py-0.5 text-xs">破棄</button>
+                  </div>
                   <ul class="font-mono text-xs text-slate-300">${urls}${more}</ul></li>`;
       })
       .join('');
@@ -550,13 +595,16 @@
       title: `未送信の URL（${count} 件）`,
       size: '2xl',
       content: `<p class="mb-3 text-sm text-slate-400">JDownloader 2 に接続できなかったときの送信です。JD2 を起動してから送り直してください。</p>
-                <ul class="space-y-3">${rows}</ul>`,
+                <ul id="${QUEUE_LIST_ID}" class="space-y-3">${rows}</ul>`,
       actions: [
         {
           label: 'すべて破棄',
           variant: 'danger',
+          // 件数は押したときに数え直す（一覧で 1 件ずつ破棄したあとかもしれない）
           onClick: () => {
-            if (!confirm(`未送信の URL ${count} 件をすべて破棄しますか？`)) return false;
+            const n = queueUrlCount();
+            if (!n) return;
+            if (!confirm(`未送信の URL ${n} 件をすべて破棄しますか？`)) return false;
             discardQueue();
           },
         },
@@ -580,6 +628,9 @@
       if (remote) onQueueChange();
     });
   }
+
+  // 期限を過ぎたパスワードを、一覧を開かなくても消しておく
+  loadQueue();
 
   // ---------------------------------------------------------------------------
   // 送り方の入力欄（保存先・開始方法・タブを閉じるか）。URL 指定と「保存先などを選んで送る」で使う。
