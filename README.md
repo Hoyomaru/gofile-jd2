@@ -50,7 +50,9 @@ GoFile のページでパスワードを入れて開いたフォルダは、「�
 
 ### 送れなかったとき（未送信）
 
-JD2 に接続できなかった（起動していないなど）送信は、未送信として取っておきます。ツールバーに「未送信 N」と出るので、JD2 を起動してから押して「送り直す」を選ぶと、取っておいたときの保存先・開始方法・パスワードのまま送ります。いらなければ「すべて破棄」で消せます。Tampermonkey のメニューの「未送信の URL を送り直す」からも送れます。
+JD2 に接続できなかった（起動していないなど）送信は、未送信として取っておきます。ツールバーに「未送信 N」と出るので、JD2 を起動してから押して「送り直す」を選ぶと、取っておいたときの保存先・開始方法・パスワードのまま送ります。いらないものは一覧の各項目の「破棄」で、まとめてなら「すべて破棄」で消せます。Tampermonkey のメニューの「未送信の URL を送り直す」からも送れます。
+
+一緒に取っておいたパスワードは、ページで入れたパスワードと同じく 24 時間で消します（URL・保存先・開始方法は残ります）。そのあとで送り直すと、JD2 の GoFile プラグインがパスワードを聞いてきます。
 
 JD2 が応答して断った場合と、応答が無かった場合（JD2 の許可ダイアログ待ちのことが多く、許可すれば追加されます）は取っておきません。
 
@@ -92,7 +94,25 @@ Node.js 24 以降で、リポジトリの直下から次を実行します（依
 node --experimental-vm-modules --test 'test/**/*.test.mjs'
 ```
 
-`test/harness.mjs` がユーザースクリプトを `node:vm` の中で動かし、`GM_*`・ブラウザの API・GoFile の画面部品（`/js/ui/*.js`）を差し替えます。JD2 への通信（`GM_xmlhttpRequest`）は記録するだけで、外へは出しません。GoFile の FileManager を使う操作（選択した項目・このフォルダ全体など）はテストしていないので、実際の GoFile のページで確かめます。
+`test/harness.mjs` がユーザースクリプトを `node:vm` の中で動かし、`GM_*`・ブラウザの API・GoFile の画面部品（`/js/ui/*.js`）・FileManager・ツールバーを置くのに要る最小限の DOM を差し替えます。JD2 への通信（`GM_xmlhttpRequest`）は記録するだけで、外へは出しません。FileManager と DOM は偽物なので、見た目や GoFile 自身の動きとの組み合わせは、実際の GoFile のページで確かめます。
+
+### lint
+
+package.json は作らず、版を固定して npx で動かします（設定は `eslint.config.mjs`）。CI でも同じものを動かします。
+
+```
+npx --yes eslint@10.16.0 .
+```
+
+### GoFile の依存点の点検
+
+下の表の依存点が今の GoFile にもあるかを、gofile.io の公開 JS・CSS を読んで確かめます（GET だけで、書き込みはしません）。✖ があれば終了コード 1 です。
+
+```
+node tools/check-gofile.mjs
+```
+
+GitHub Actions の「GoFile の依存点」（`.github/workflows/gofile-check.yml`）が毎週月曜に同じものを動かし、✖ があれば失敗して GitHub から通知が来ます。Actions の画面から手動でも動かせます。60 日間リポジトリに動きがないと GitHub が定期実行を止めるので、そのときは Actions の画面から再開します。判定は `test/check-gofile.test.mjs` で確かめています。
 
 ### GoFile への依存点
 
@@ -106,12 +126,13 @@ GoFile の内部の仕組みを使っているので、GoFile の更新で壊れ
 | 単一ファイルのページの URL が `/d/<コード>`（＋`#file=<ID>`）の形であること | `gofile.currentFileUrl()` | 「このファイル」でエラーのトースト |
 | パスワード入力欄が `form[data-fm="password"]` の `password` 欄であること。GoFile がパスワードを覚える ID が `params.contentId` と `state.gate.contentId` であること。パスワード付きのフォルダの `folder.password` が `true` であること | 冒頭のパスワードの記録、`gofile.passwordFormIds()` / `folderIds()` / `isProtected()` | 警告なしで、パスワードが JD2 に渡らなくなる（JD2 がパスワードを聞いてくる） |
 | UI モジュール `/js/ui/menu.js`（`openMenu`）、`/js/ui/popup.js`（`popup.open`）、`/js/ui/toast.js`（`toast`） | `start()` | 警告「起動できませんでした」。メニューからの簡易版だけが動く |
-| 上のモジュールの引数の形：`popup.open({ title, size, content, actions: [{ label, variant, onClick }] })`（`onClick` が `false` を返すと閉じない）、`toast(msg, { type })`、`openMenu({ anchor, placement, items })`（`type: 'label'` / `'separator'`）、メニューのアイコン名 `file` / `list-checks` / `folder-tree` / `link` / `folder-cog` / `rotate-cw` | `runUrls` / `openSettings` / `buildBar` | 警告なしで、ポップアップやメニューの表示が崩れたり、ボタンが効かなくなったりする |
-| GoFile の CSS のクラス（`input` / `panel` / `icon-btn` / `btn-secondary` と Tailwind のクラス） | ツールバー・ポップアップの HTML | 見た目だけが崩れる |
+| 上のモジュールの引数の形：`popup.open({ title, size, content, actions: [{ label, variant, onClick }] })`（`onClick` が `false` を返すと閉じない）、`toast(msg, { type })`、`openMenu({ anchor, placement, items })`（`type: 'label'` / `'separator'`）、メニューのアイコン名 `file` / `square-check-big` / `folder-tree` / `link` / `folder-cog` / `rotate-cw` | `runUrls` / `openSettings` / `buildBar` | 警告なしで、ポップアップやメニューの表示が崩れたり、ボタンが効かなくなったりする |
+| メニューのアイコンが、GoFile が同梱している lucide（`/assets/vendor/lucide.min.js`。GoFile が使うアイコンだけの抜粋）にあること | `buildBar` | 警告なしで、メニューのアイコンが空白になる |
+| GoFile の CSS のクラス（`input` / `panel` / `icon-btn` / `btn-secondary` と Tailwind のクラス）。Tailwind は GoFile 自身が使っているクラスしか CSS に入れないので、GoFile が使っていないクラスは効かない | ツールバー・ポップアップの HTML | 見た目だけが崩れる |
 
 調べ方の目安：
 
-- まず Tampermonkey のメニューの「自己診断」を開き、✖ の行から上の表の該当する行を探す。
+- まず Tampermonkey のメニューの「自己診断」を開き、✖ の行から上の表の該当する行を探す。手元で `node tools/check-gofile.mjs` を動かしてもよい（CSS のクラスとアイコンはこちらでしか確かめられない）。
 - DevTools の Sources で `/js/ui/menu.js` などを開き、export の名前と引数を確かめる。
 - GoFile のスクリプトで `loadSeq` を検索し、FileManager のコンストラクタと `state` の中身を確かめる。
 - Console で `[GoFile→JD2]` の出力を見る。

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GoFile → JD2
 // @namespace    gofile-jd2
-// @version      0.10.1
+// @version      0.11.0
 // @description  GoFile のページにツールバーを追加し、GoFile の URL を Click'n'Load で JDownloader 2 へ渡す。中身の取得とフォルダ構造の再現は JD2 の GoFile プラグインに任せる。
 // @author       Hoyomaru
 // @license      MIT
@@ -187,16 +187,27 @@
   // 設定
   // ---------------------------------------------------------------------------
   const DEFAULT_JD_URL = 'http://127.0.0.1:9666';
-  const jdUrlSetting = () => GM_getValue('cfg.jdUrl') ?? DEFAULT_JD_URL;
-  const autoStartSetting = () => GM_getValue('cfg.autoStart') ?? true;
-  const closeTabSetting = () => GM_getValue('cfg.closeTab') ?? false;
+
+  // 設定の保存キーと既定値。設定を足すときはここと、設定画面（openSettings）と saveSettings に足す。
+  //   dirs は配列で持つ。v0.8 までは 1 つだけを文字列で legacy（cfg.dir）に持っていた。
+  const CFG = {
+    jdUrl: { key: 'cfg.jdUrl', def: DEFAULT_JD_URL },
+    autoStart: { key: 'cfg.autoStart', def: true },
+    closeTab: { key: 'cfg.closeTab', def: false },
+    dirs: { key: 'cfg.dirs', legacy: 'cfg.dir', def: [] },
+  };
+  const getCfg = (name) => GM_getValue(CFG[name].key) ?? CFG[name].def;
+  const setCfg = (name, value) => GM_setValue(CFG[name].key, value);
+
+  const jdUrlSetting = () => getCfg('jdUrl');
+  const autoStartSetting = () => getCfg('autoStart');
+  const closeTabSetting = () => getCfg('closeTab');
 
   // 保存先フォルダの一覧（1 行に 1 つ。| で区切っても可）。先頭が既定。空なら JD2 の既定の保存先。
   const parseDirs = (text) => [...new Set(String(text ?? '').split(/\r?\n|\|/).map((s) => s.trim()).filter(Boolean))];
-  //   v0.8 までは 1 つだけを cfg.dir に持っていたので、cfg.dirs が無ければそちらを読む。
   function dirsSetting() {
-    const v = GM_getValue('cfg.dirs');
-    return Array.isArray(v) ? parseDirs(v.join('\n')) : parseDirs(GM_getValue('cfg.dir'));
+    const v = GM_getValue(CFG.dirs.key);
+    return Array.isArray(v) ? parseDirs(v.join('\n')) : parseDirs(GM_getValue(CFG.dirs.legacy));
   }
 
   // 送り方を選ばずに送るときの保存先と開始方法
@@ -220,10 +231,10 @@
 
   // jdUrl は normalizeJdUrl を通した値を渡す
   function saveSettings({ jdUrl, autoStart, dirs, closeTab }) {
-    GM_setValue('cfg.jdUrl', jdUrl || DEFAULT_JD_URL);
-    GM_setValue('cfg.autoStart', !!autoStart);
-    GM_setValue('cfg.dirs', parseDirs(dirs));
-    GM_setValue('cfg.closeTab', !!closeTab);
+    setCfg('jdUrl', jdUrl || DEFAULT_JD_URL);
+    setCfg('autoStart', !!autoStart);
+    setCfg('dirs', parseDirs(dirs));
+    setCfg('closeTab', !!closeTab);
   }
 
   // ---------------------------------------------------------------------------
@@ -450,13 +461,28 @@
   //   JD2 に接続できなかった（起動していないなど）ときの送信を取っておき、あとでまとめて送り直す。
   //   JD2 が応答して断った場合や、応答が無かった（タイムアウト。JD2 の許可ダイアログ待ちのことが多く、
   //   許可すれば追加される）場合は取っておかない。
+  //   パスワードは、ページで入れたものと同じく取っておいてから 24 時間（PW_TTL）で消す。
+  //   URL・保存先・開始方法は残すので、そのあと送り直すと JD2 の GoFile プラグインがパスワードを聞いてくる。
   // ---------------------------------------------------------------------------
   const QUEUE_KEY = 'queue';
+  const QUEUE_LIST_ID = 'gm-jd-queue';
   let onQueueChange = () => {}; // ツールバーができたら差し替える
 
   function loadQueue() {
-    const q = GM_getValue(QUEUE_KEY);
-    return Array.isArray(q) ? q.filter((e) => e && Array.isArray(e.urls) && e.urls.length) : [];
+    const raw = GM_getValue(QUEUE_KEY);
+    if (!Array.isArray(raw)) return [];
+    const now = Date.now();
+    let expired = false;
+    const q = raw
+      .filter((e) => e && Array.isArray(e.urls) && e.urls.length)
+      .map((e) => {
+        if (!e.password || (typeof e.at === 'number' && now - e.at < PW_TTL)) return e;
+        expired = true;
+        return { ...e, password: '', passwordExpired: true };
+      });
+    // 件数は変わらないので onQueueChange は呼ばない
+    if (expired) GM_setValue(QUEUE_KEY, q);
+    return q;
   }
 
   function saveQueue(q) {
@@ -511,6 +537,30 @@
     notify('未送信の URL を破棄しました', 'success');
   }
 
+  // 取っておいた送信を 1 つだけ破棄する。破棄した URL の件数を返す（見つからなければ 0）。
+  function dropQueued(id) {
+    const q = loadQueue();
+    const hit = q.find((e) => e.id === id);
+    if (!hit) return 0;
+    saveQueue(q.filter((e) => e.id !== id));
+    return hit.urls.length;
+  }
+
+  // 未送信の一覧の「破棄」ボタン。popup の描画タイミングに左右されないよう、document で一度だけ受ける。
+  document.addEventListener(
+    'click',
+    (ev) => {
+      const btn = ev.target?.closest?.(`#${QUEUE_LIST_ID} [data-gm-act="drop"]`);
+      if (!btn) return;
+      const n = dropQueued(btn.dataset.id);
+      const list = btn.closest(`#${QUEUE_LIST_ID}`);
+      btn.closest('li')?.remove();
+      if (list && !list.querySelector('[data-gm-act="drop"]')) list.outerHTML = '<p class="text-sm text-slate-400">未送信の URL はありません</p>';
+      if (n) notify(`未送信の URL ${n} 件を破棄しました`, 'success');
+    },
+    true,
+  );
+
   // 未送信の一覧。GoFile の画面部品が無いときは confirm で送り直すかだけを聞く。
   function openQueue() {
     const q = loadQueue();
@@ -528,10 +578,16 @@
           `保存先: ${e.dir || 'JD2 の既定'}`,
           e.autoStart ? '自動で開始' : 'リンクグラバーで止める',
           ...(e.password ? ['パスワードあり'] : []),
+          ...(e.passwordExpired ? ['パスワードは 24 時間たったので消しました'] : []),
         ];
         const urls = e.urls.slice(0, SHOW).map((u) => `<li class="truncate">${escapeHtml(u)}</li>`).join('');
         const more = e.urls.length > SHOW ? `<li class="text-slate-500">ほか ${e.urls.length - SHOW} 件</li>` : '';
-        return `<li class="space-y-1"><div class="text-xs text-slate-400">${escapeHtml(meta.join(' ・ '))}</div>
+        return `<li class="space-y-1">
+                  <div class="flex items-start gap-2">
+                    <div class="flex-1 text-xs text-slate-400">${escapeHtml(meta.join(' ・ '))}</div>
+                    <button type="button" data-gm-act="drop" data-id="${escapeHtml(e.id)}"
+                            class="btn-secondary shrink-0 rounded-lg px-2 py-0.5 text-xs">破棄</button>
+                  </div>
                   <ul class="font-mono text-xs text-slate-300">${urls}${more}</ul></li>`;
       })
       .join('');
@@ -539,13 +595,16 @@
       title: `未送信の URL（${count} 件）`,
       size: '2xl',
       content: `<p class="mb-3 text-sm text-slate-400">JDownloader 2 に接続できなかったときの送信です。JD2 を起動してから送り直してください。</p>
-                <ul class="space-y-3">${rows}</ul>`,
+                <ul id="${QUEUE_LIST_ID}" class="space-y-3">${rows}</ul>`,
       actions: [
         {
           label: 'すべて破棄',
           variant: 'danger',
+          // 件数は押したときに数え直す（一覧で 1 件ずつ破棄したあとかもしれない）
           onClick: () => {
-            if (!confirm(`未送信の URL ${count} 件をすべて破棄しますか？`)) return false;
+            const n = queueUrlCount();
+            if (!n) return;
+            if (!confirm(`未送信の URL ${n} 件をすべて破棄しますか？`)) return false;
             discardQueue();
           },
         },
@@ -569,6 +628,9 @@
       if (remote) onQueueChange();
     });
   }
+
+  // 期限を過ぎたパスワードを、一覧を開かなくても消しておく
+  loadQueue();
 
   // ---------------------------------------------------------------------------
   // 送り方の入力欄（保存先・開始方法・タブを閉じるか）。URL 指定と「保存先などを選んで送る」で使う。
@@ -751,7 +813,7 @@
             <input name="closeTab" type="checkbox" ${closeTabSetting() ? 'checked' : ''}>
             「このフォルダ全体」「このファイル」で送れたらタブを閉じる
           </label>
-          <button type="button" data-gm-act="test" class="w-full rounded-lg border border-sky-500 px-3 py-2 text-sky-400 hover:bg-sky-500/10">接続テスト</button>
+          <button type="button" data-gm-act="test" class="w-full rounded-lg border border-sky-500/70 px-3 py-2 text-sky-400 hover:bg-white/5">接続テスト</button>
         </form>`,
       actions: [
         { label: 'キャンセル', variant: 'ghost' },
@@ -908,7 +970,22 @@
     close.onclick = () => box.remove();
     box.append(title, list, note, copy, close);
     document.body.appendChild(box);
+    close.focus();
   }
+
+  // 自己診断の一覧は Esc でも閉じる。開いている間の Esc はこれだけに使い、GoFile（選択の解除やポップアップを閉じる）には渡さない。
+  document.addEventListener(
+    'keydown',
+    (ev) => {
+      if (ev.key !== 'Escape' || ev.isComposing) return;
+      const box = document.getElementById(DIAG_ID);
+      if (!box) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      box.remove();
+    },
+    true,
+  );
 
   async function runDiagnosis() {
     const rows = diagnosePage();
@@ -947,32 +1024,37 @@
 
     // どれも opts（保存先・開始方法・タブを閉じるか）を省くと設定の値で送る。
     // ページでパスワードを入れていれば、それも渡す。
+    // 送り始めたら true、送らなかったら（知らせを出して）false を返す。
+    const refuse = (message, type) => {
+      notify(message, type);
+      return false;
+    };
 
     // 単一ファイルのページ：表示中のファイル
     function sendCurrentFile(opts = {}) {
-      if (!gofile.isLoaded()) return notify(NOT_LOADED, 'error');
+      if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const url = gofile.currentFileUrl();
-      if (!url) return notify(NO_CODE, 'error');
-      send([url], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
+      if (!url) return refuse(NO_CODE, 'error');
+      return send([url], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
     }
 
     // フォルダのページ：表示中のフォルダ全体
     function sendCurrentFolder(opts = {}) {
-      if (!gofile.isLoaded()) return notify(NOT_LOADED, 'error');
+      if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const code = gofile.folderCode();
-      if (!code) return notify(NO_CODE, 'error');
-      send([gofileUrl(code)], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
+      if (!code) return refuse(NO_CODE, 'error');
+      return send([gofileUrl(code)], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
     }
 
     // フォルダのページ：選択した項目（続けてほかの項目も選ぶことがあるので、タブは閉じない）
     function sendSelected(opts = {}) {
-      if (!gofile.isLoaded()) return notify(NOT_LOADED, 'error');
+      if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const entries = gofile.selectedEntries();
-      if (!entries.length) return notify('項目が選択されていません', 'warning');
+      if (!entries.length) return refuse('項目が選択されていません', 'warning');
       const folderCode = gofile.folderCode();
       const urls = entries.map((c) => gofile.entryUrl(c, folderCode)).filter(Boolean);
       if (urls.length < entries.length) notify(`URL が分からない項目 ${entries.length - urls.length} 件は送っていません`, 'warning');
-      if (urls.length) send(urls, { password: pagePassword(), ...opts, closeTab: false });
+      return urls.length ? send(urls, { password: pagePassword(), ...opts, closeTab: false }) : false;
     }
 
     // 送るもの・保存先・開始方法・タブを閉じるかを選んで送る
@@ -1010,16 +1092,16 @@
           {
             label: '送る',
             variant: 'primary',
-            // 送信中なら閉じずに残す（選んだ保存先などをやり直さずに済むように）
+            // 送れなかったとき（送信中・選択が外れた・読み込み前など）は閉じずに残す
+            //   （選んだ保存先などをやり直さずに、送るものを選び直したり少し待って押し直したりできるように）
             onClick: () => {
               if (busy()) return false;
               const els = document.forms[CHOOSE_FORM_ID]?.elements;
               if (!els) return notify('入力欄を読み取れませんでした。送っていません', 'error');
               const opts = readSendOptions(els);
-              const target = els.target?.value;
-              if (target === 'file') sendCurrentFile(opts);
-              else if (target === 'folder') sendCurrentFolder(opts);
-              else if (target === 'selected') sendSelected(opts);
+              const action = { file: sendCurrentFile, folder: sendCurrentFolder, selected: sendSelected }[els.target?.value];
+              if (!action) return refuse('送るものを選んでください', 'warning');
+              return action(opts);
             },
           },
         ],
@@ -1075,10 +1157,10 @@
           items: () => [
             { type: 'label', label: 'JDownloader 2 へ送る' },
             ...(fileView
-              ? [{ label: 'このファイル', icon: 'file', onClick: () => sendCurrentFile() }]
+              ? [{ label: 'このファイル', icon: 'file', onClick: () => void sendCurrentFile() }]
               : [
-                  { label: `選択した項目${sel ? `（${sel}）` : ''}`, icon: 'list-checks', disabled: !sel, onClick: () => sendSelected() },
-                  { label: 'このフォルダ全体', icon: 'folder-tree', onClick: () => sendCurrentFolder() },
+                  { label: `選択した項目${sel ? `（${sel}）` : ''}`, icon: 'square-check-big', disabled: !sel, onClick: () => void sendSelected() },
+                  { label: 'このフォルダ全体', icon: 'folder-tree', onClick: () => void sendCurrentFolder() },
                 ]),
             { label: 'URL を指定して…', icon: 'link', onClick: () => runUrls() },
             { type: 'separator' },
