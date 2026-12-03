@@ -116,6 +116,17 @@ test('送信中に「送る」を押したらポップアップを閉じず、�
   assert.ok(t.notices.some((n) => n.type === 'warning' && /前の送信がまだ終わっていません/.test(n.message)));
 });
 
+test('送信中に未送信の「送り直す」を押したらポップアップを閉じない', async () => {
+  const queue = [{ id: 'q1', at: 0, urls: ['https://gofile.io/d/Old111'], password: '', dir: '', autoStart: true }];
+  const t = await load({ values: { queue }, respond: () => {} });
+  await submitUrlForm(t, 'https://gofile.io/d/AbC123'); // 送信中のままにする
+  t.menu['未送信の URL を送り直す']();
+  const ret = clickAction(t.popups.at(-1), '送り直す');
+  await t.tick();
+  assert.equal(ret, false);
+  assert.equal(t.requests.length, 1);
+});
+
 test('送れたときは「送る」でポップアップを閉じる', async () => {
   const t = await load();
   const ret = await submitUrlForm(t, 'https://gofile.io/d/AbC123');

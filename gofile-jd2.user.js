@@ -375,6 +375,13 @@
   let sending = false;
   const BUSY = '前の送信がまだ終わっていません。少し待ってください';
 
+  // 送信中なら知らせて true。送り始める入口はどれも最初にこれで確かめる。
+  function busy() {
+    if (!sending) return false;
+    notify(BUSY, 'warning');
+    return true;
+  }
+
   // 送れたあとにこのタブを閉じる。トーストを少し見せてから閉じる。
   //   スクリプトが開いたのではないタブはブラウザが閉じさせないことがあるので、閉じられなければ知らせる。
   function closeTabSoon() {
@@ -387,12 +394,18 @@
   }
 
   // opts: { password, dir, autoStart, closeTab }。省略したものは設定の値（closeTab は閉じない）。
-  async function send(urls, opts = {}) {
-    if (sending) return notify(BUSY, 'warning');
-    const o = { password: '', closeTab: false, ...defaultSendOptions(), ...opts };
+  //   受け付けたら true、送信中で受け付けなかったら false を、その場で（同期で）返す。
+  //   ポップアップの onClick はこの値を返し、受け付けなかったときは閉じずに入力を残す。
+  function send(urls, opts = {}) {
+    if (busy()) return false;
     sending = true;
-    notify(`${urls.length} 件の URL を JDownloader 2 へ送信中…`);
+    void deliver(urls, { password: '', closeTab: false, ...defaultSendOptions(), ...opts });
+    return true;
+  }
+
+  async function deliver(urls, o) {
     try {
+      notify(`${urls.length} 件の URL を JDownloader 2 へ送信中…`);
       await jdAdd(urls, o);
       notify(
         `${urls.length} 件の URL を JDownloader 2 へ送りました。${o.password ? 'パスワードも渡しています。' : ''}` +
@@ -417,16 +430,16 @@
     }
   }
 
-  // テキストから URL を取り出して送る。送るものが無ければ false。
+  // テキストから URL を取り出して送る。送るものが無いか、送信中で受け付けなかったら false。
   function sendText(text, opts) {
+    if (busy()) return false;
     const { urls, skipped } = parseGofileUrls(text);
     if (!urls.length) {
       notify('GoFile の URL が見つかりません', 'warning');
       return false;
     }
     if (skipped) notify(`URL として読み取れなかった行 ${skipped} 件は送っていません`, 'warning');
-    send(urls, opts);
-    return true;
+    return send(urls, opts);
   }
 
   // ---------------------------------------------------------------------------
@@ -460,7 +473,7 @@
 
   // 取っておいた送信を古い順に送り直す。JD2 にまだ接続できなければそこでやめる。
   async function resendQueue() {
-    if (sending) return notify(BUSY, 'warning');
+    if (busy()) return;
     const q = loadQueue();
     if (!q.length) return notify('未送信の URL はありません', 'success');
     sending = true;
@@ -534,7 +547,15 @@
           },
         },
         { label: '閉じる', variant: 'ghost' },
-        { label: '送り直す', variant: 'primary', onClick: () => void resendQueue() },
+        {
+          label: '送り直す',
+          variant: 'primary',
+          // 送信中なら閉じずに残す（少し待ってからもう一度押せるように）
+          onClick: () => {
+            if (busy()) return false;
+            void resendQueue();
+          },
+        },
       ],
     });
   }
@@ -986,7 +1007,9 @@
           {
             label: '送る',
             variant: 'primary',
+            // 送信中なら閉じずに残す（選んだ保存先などをやり直さずに済むように）
             onClick: () => {
+              if (busy()) return false;
               const els = document.forms[CHOOSE_FORM_ID]?.elements;
               if (!els) return notify('入力欄を読み取れませんでした。送っていません', 'error');
               const opts = readSendOptions(els);
