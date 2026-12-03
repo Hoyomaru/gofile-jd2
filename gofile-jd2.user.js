@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GoFile → JD2
 // @namespace    gofile-jd2
-// @version      0.10.1
+// @version      0.11.0
 // @description  GoFile のページにツールバーを追加し、GoFile の URL を Click'n'Load で JDownloader 2 へ渡す。中身の取得とフォルダ構造の再現は JD2 の GoFile プラグインに任せる。
 // @author       Hoyomaru
 // @license      MIT
@@ -813,7 +813,7 @@
             <input name="closeTab" type="checkbox" ${closeTabSetting() ? 'checked' : ''}>
             「このフォルダ全体」「このファイル」で送れたらタブを閉じる
           </label>
-          <button type="button" data-gm-act="test" class="w-full rounded-lg border border-sky-500 px-3 py-2 text-sky-400 hover:bg-white/5">接続テスト</button>
+          <button type="button" data-gm-act="test" class="w-full rounded-lg border border-sky-500/70 px-3 py-2 text-sky-400 hover:bg-white/5">接続テスト</button>
         </form>`,
       actions: [
         { label: 'キャンセル', variant: 'ghost' },
@@ -1159,7 +1159,7 @@
             ...(fileView
               ? [{ label: 'このファイル', icon: 'file', onClick: () => void sendCurrentFile() }]
               : [
-                  { label: `選択した項目${sel ? `（${sel}）` : ''}`, icon: 'list-checks', disabled: !sel, onClick: () => void sendSelected() },
+                  { label: `選択した項目${sel ? `（${sel}）` : ''}`, icon: 'square-check-big', disabled: !sel, onClick: () => void sendSelected() },
                   { label: 'このフォルダ全体', icon: 'folder-tree', onClick: () => void sendCurrentFolder() },
                 ]),
             { label: 'URL を指定して…', icon: 'link', onClick: () => runUrls() },
