@@ -23,7 +23,7 @@ jobs:
         run: node --check gofile-jd2.user.js
       - name: テスト
         # GoFile の画面部品（/js/ui/*.js の動的 import）を差し替えるのに vm のモジュール機能を使う
-        run: node --experimental-vm-modules --test test/
+        run: node --experimental-vm-modules --test 'test/**/*.test.mjs'
       - name: 見出し（@version・@updateURL など）
         run: |
           node -e '

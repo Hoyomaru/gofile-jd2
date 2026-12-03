@@ -89,7 +89,7 @@ Tampermonkey のメニューの「自己診断」で、GoFile の部品（画面
 Node.js 24 以降で、リポジトリの直下から次を実行します（依存パッケージはありません）。CI でも同じものを動かします。
 
 ```
-node --experimental-vm-modules --test test/
+node --experimental-vm-modules --test 'test/**/*.test.mjs'
 ```
 
 `test/harness.mjs` がユーザースクリプトを `node:vm` の中で動かし、`GM_*`・ブラウザの API・GoFile の画面部品（`/js/ui/*.js`）を差し替えます。JD2 への通信（`GM_xmlhttpRequest`）は記録するだけで、外へは出しません。GoFile の FileManager を使う操作（選択した項目・このフォルダ全体など）はテストしていないので、実際の GoFile のページで確かめます。
