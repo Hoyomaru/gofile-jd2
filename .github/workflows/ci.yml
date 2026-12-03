@@ -1,4 +1,4 @@
-# push と pull request のたびに、ユーザースクリプトの構文・lint・テスト・見出し（==UserScript==）をチェックする。
+# push と pull request のたびに、ユーザースクリプトの構文・lint・書式・テスト・見出し（==UserScript==）をチェックする。
 # v で始まるタグ（例: v0.9.1）を push したときは、タグと @version がそろっているかも見る
 name: CI
 
@@ -24,6 +24,9 @@ jobs:
       - name: lint
         # package.json は作らず、版を固定して npx で動かす（設定は eslint.config.mjs）
         run: npx --yes eslint@10.16.0 .
+      - name: 書式
+        # 同じく npx で動かす（設定は .prettierrc.json。JS だけが対象で、対象外は .prettierignore）
+        run: npx --yes prettier@3.10.1 --check .
       - name: テスト
         # GoFile の画面部品（/js/ui/*.js の動的 import）を差し替えるのに vm のモジュール機能を使う
         run: node --experimental-vm-modules --test 'test/**/*.test.mjs'

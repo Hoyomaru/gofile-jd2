@@ -96,13 +96,16 @@ node --experimental-vm-modules --test 'test/**/*.test.mjs'
 
 `test/harness.mjs` がユーザースクリプトを `node:vm` の中で動かし、`GM_*`・ブラウザの API・GoFile の画面部品（`/js/ui/*.js`）・FileManager・ツールバーを置くのに要る最小限の DOM を差し替えます。JD2 への通信（`GM_xmlhttpRequest`）は記録するだけで、外へは出しません。FileManager と DOM は偽物なので、見た目や GoFile 自身の動きとの組み合わせは、実際の GoFile のページで確かめます。
 
-### lint
+### lint と書式
 
-package.json は作らず、版を固定して npx で動かします（設定は `eslint.config.mjs`）。CI でも同じものを動かします。
+package.json は作らず、版を固定して npx で動かします（設定は `eslint.config.mjs` と `.prettierrc.json`）。CI でも同じものを動かします。Prettier の対象は JS（`*.js`・`*.mjs`）だけで、README などの文章や YAML は手で整えます。
 
 ```
 npx --yes eslint@10.16.0 .
+npx --yes prettier@3.10.1 --check .
 ```
+
+書式を直すときは `--check` を `--write` に替えます。書式だけを変えたコミットは `.git-blame-ignore-revs` に書き、`git blame` で読み飛ばします（GitHub は自動で読みます。手元では `git config blame.ignoreRevsFile .git-blame-ignore-revs` を一度実行しておきます）。
 
 ### GoFile の依存点の点検
 
