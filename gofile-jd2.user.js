@@ -317,6 +317,9 @@
           reject(Object.assign(new Error('接続できません（JDownloader 2 は起動していますか？ アドレスは正しいですか？）'), { offline: true })),
         ontimeout: () =>
           reject(new Error('JDownloader 2 から応答がありません（JD2 に「許可」の確認が出ていないか見てください）')),
+        // 中断されたときも必ず決着させる（決着しないと「送信中」のまま次の送信を受け付けなくなる）。
+        //   JD2 に届いている可能性があるので、タイムアウトと同じく未送信には取っておかない。
+        onabort: () => reject(new Error('通信が中断されました（JDownloader 2 に追加されているか確かめてください）')),
       });
     });
   }
