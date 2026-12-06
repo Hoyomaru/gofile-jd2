@@ -108,6 +108,7 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     else clearTimeout(t);
   };
   const valueListeners = {}; // GM_addValueChangeListener で受けたもの（キーごと）
+  const observers = []; // MutationObserver のコールバック
 
   globalThis.__gofileUi = {
     openMenu: (o) => menus.push(o),
@@ -144,9 +145,12 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     },
     window: { postMessage: noop, close: noop },
     MutationObserver: class {
+      constructor(fn) {
+        observers.push(fn);
+      }
       observe() {}
     },
-    requestAnimationFrame: noop,
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
     prompt: () => promptAnswer,
     alert: (message) => notices.push({ message, type: 'alert' }),
     confirm: () => confirmAnswer,
@@ -195,6 +199,11 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     // 溜めたタイマーを（いま溜まっている分だけ）動かす
     runTimers: async () => {
       for (const t of timers.splice(0)) await t.fn();
+      for (let i = 0; i < 20; i++) await tick();
+    },
+    // ページの DOM が変わったことにする（MutationObserver を呼ぶ）
+    mutate: async () => {
+      for (const fn of observers) fn([]);
       for (let i = 0; i < 20; i++) await tick();
     },
     // ほかのタブが GM の値を書き換えたことにする

@@ -34,6 +34,7 @@
   const URL_FORM_ID = 'gm-jd-urlform';
   const CHOOSE_FORM_ID = 'gm-jd-choose';
   const PENDING_ID = 'gm-jd-pending';
+  const SENT_ID = 'gm-jd-sent';
 
   // ---------------------------------------------------------------------------
   // FileManager の捕捉（gofile-enhanced と同じ手法）
@@ -89,6 +90,8 @@
     hasFileManagerRoot: () => !!document.querySelector('#fm-root'),
 
     isLoaded: () => !!fm?.state?.folder,
+
+    isFileView: () => !!fm?.state?.fileView,
 
     selectionCount: () => fm?.state?.selection?.size ?? 0,
 
@@ -402,9 +405,132 @@
     }
     const res = await gmRequest('POST', `${jdBase()}/flashgot`, body.toString(), 60000);
     if (!res.ok || /^\s*failed/i.test(res.text)) throw new Error(res.text.trim() || `HTTP ${res.status}`);
+    recordHistory(urls, dir);
     // 送れたことをこのページに知らせる（gofile-tab-cleaner v0.7.0 以降が受け取り、次に開いたときに閉じる）。
     //   message イベントはページとユーザースクリプトの両方に届くので、サンドボックスの window でよい。
     window.postMessage({ source: 'gofile-jd2', type: 'sent', urls }, location.origin);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 送信履歴
+  //   JD2 が受け付けた URL を [{ url, at, dir }]（新しい順）で残す。HISTORY_TTL より古いものと HISTORY_MAX を超えた分は消す。
+  //   前に送ったものを送るときの確認と、ツールバーの「送信済み」の表示に使う。
+  //   判定は GoFile の URL の文字列だけで行う（ファイルは …/d/<フォルダ>#file=<ID> なので、フォルダとの関係も分かる）。
+  //   サブフォルダと親フォルダの関係は URL から分からないので見ない。
+  // ---------------------------------------------------------------------------
+  const HISTORY_KEY = 'history';
+  const HISTORY_TTL = 90 * 24 * 60 * 60 * 1000;
+  const HISTORY_MAX = 2000;
+  const SENT_URL_RE = new RegExp(`^https://gofile\\.io/d/(${CODE})(?:#file=${CODE})?$`);
+  let historyRev = 0; // 履歴が変わるたびに増やす（送信済みの表示を作り直す目安）
+  let onHistoryChange = () => {}; // ツールバーができたら差し替える
+
+  function loadHistory() {
+    const raw = GM_getValue(HISTORY_KEY);
+    if (!Array.isArray(raw)) return [];
+    const now = Date.now();
+    return raw.filter((e) => typeof e?.url === 'string' && typeof e.at === 'number' && now - e.at < HISTORY_TTL);
+  }
+
+  function saveHistory(h) {
+    GM_setValue(HISTORY_KEY, h.slice(0, HISTORY_MAX));
+    historyRev++;
+    onHistoryChange();
+  }
+
+  // 同じ URL がすでにあれば、時刻を新しくして先頭に移す
+  function recordHistory(urls, dir) {
+    const at = Date.now();
+    const added = new Set(urls);
+    saveHistory([...urls.map((url) => ({ url, at, dir: dir || '' })), ...loadHistory().filter((e) => !added.has(e.url))]);
+  }
+
+  // urls のうち前に送ったもの。[{ url, at, why, count? }]
+  //   why: 'same' 同じ URL / 'folder' ファイルを含むフォルダ全体 / 'files' フォルダの中のファイル（count 件、at は最後に送った時刻）
+  function priorSends(urls, history = loadHistory()) {
+    const byUrl = new Map();
+    for (const e of history) if (!byUrl.has(e.url)) byUrl.set(e.url, e);
+    const hits = [];
+    for (const url of urls) {
+      const same = byUrl.get(url);
+      if (same) {
+        hits.push({ url, at: same.at, why: 'same' });
+        continue;
+      }
+      const m = url.match(SENT_URL_RE);
+      if (!m) continue;
+      const folder = gofileUrl(m[1]);
+      if (url !== folder) {
+        const whole = byUrl.get(folder);
+        if (whole) hits.push({ url, at: whole.at, why: 'folder' });
+        continue;
+      }
+      const files = history.filter((e) => e.url.startsWith(`${folder}#file=`));
+      if (files.length) hits.push({ url, at: Math.max(...files.map((e) => e.at)), why: 'files', count: files.length });
+    }
+    return hits;
+  }
+
+  function ago(at) {
+    const min = Math.floor((Date.now() - at) / 60000);
+    if (min < 1) return '1 分以内';
+    if (min < 60) return `${min} 分前`;
+    const hours = Math.floor(min / 60);
+    return hours < 24 ? `${hours} 時間前` : `${Math.floor(hours / 24)} 日前`;
+  }
+
+  const priorSendText = (x) =>
+    x.why === 'same'
+      ? `送っています（${ago(x.at)}）`
+      : x.why === 'folder'
+        ? `フォルダ全体を送っています（${ago(x.at)}）`
+        : `このフォルダのファイル ${x.count} 件を送っています（最後は ${ago(x.at)}）`;
+
+  // 送信履歴の一覧。GoFile の画面部品が無いときは alert で新しいものだけを見せる。
+  const HISTORY_SHOW = 200;
+  function openHistory() {
+    const h = loadHistory();
+    if (!h.length) return notify('送信履歴はありません', 'success');
+    if (!ui.popup) {
+      const lines = h.slice(0, 20).map((e) => `${new Date(e.at).toLocaleString('ja-JP')}  ${e.url}`);
+      return alert(`GoFile → JD2: 送信履歴（新しい順に ${lines.length} 件 / 全 ${h.length} 件）\n\n${lines.join('\n')}`);
+    }
+    const rows = h
+      .slice(0, HISTORY_SHOW)
+      .map(
+        (e) => `<li>
+                  <div class="text-xs text-slate-400">${escapeHtml(`${new Date(e.at).toLocaleString('ja-JP')} ・ 保存先: ${e.dir || 'JD2 の既定'}`)}</div>
+                  <div class="truncate font-mono text-xs text-slate-300">${escapeHtml(e.url)}</div></li>`,
+      )
+      .join('');
+    const more = h.length > HISTORY_SHOW ? `<li class="text-xs text-slate-500">ほか ${h.length - HISTORY_SHOW} 件</li>` : '';
+    ui.popup.open({
+      title: `送信履歴（${h.length} 件）`,
+      size: '2xl',
+      content: `<p class="mb-3 text-sm text-slate-400">JDownloader 2 へ送った URL です（新しい順に ${HISTORY_SHOW} 件まで）。90 日たったものは消えます。</p>
+                <ul class="space-y-2">${rows}${more}</ul>`,
+      actions: [
+        {
+          label: '履歴を消す',
+          variant: 'danger',
+          onClick: () => {
+            if (!confirm(`送信履歴 ${loadHistory().length} 件をすべて消しますか？`)) return false;
+            saveHistory([]);
+            notify('送信履歴を消しました', 'success');
+          },
+        },
+        { label: '閉じる', variant: 'ghost' },
+      ],
+    });
+  }
+
+  // 別のタブで送ったときも、送信済みの表示を合わせる
+  if (typeof GM_addValueChangeListener === 'function') {
+    GM_addValueChangeListener(HISTORY_KEY, (_name, _old, _new, remote) => {
+      if (!remote) return;
+      historyRev++;
+      onHistoryChange();
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -468,8 +594,60 @@
     }
   }
 
+  // 前に送ったものが含まれていれば、確かめてから送る（設定でオフなら確かめない）。
+  //   send と同じく、すぐ送り始めたら true、送らなかったら false を同期で返す。確かめるポップアップを出したときも false
+  //   （呼んだポップアップは開いたままにして、キャンセルしたら入力をやり直せるようにする）。
+  //   onSent: 確かめたうえで送ったときに呼ぶ（呼んだポップアップを閉じるため）。
+  //   GoFile の画面部品が無いとき（簡易版）は、confirm で「すべて送るか」だけを聞く。
+  function sendChecked(urls, opts = {}, { onSent } = {}) {
+    if (busy()) return false;
+    const hits = warnDupSetting() ? priorSends(urls) : [];
+    if (!hits.length) return send(urls, opts);
+    const SHOW = 10;
+    if (!ui.popup) {
+      const lines = hits.slice(0, SHOW).map((x) => `・${x.url}：${priorSendText(x)}`);
+      const more = hits.length > SHOW ? `\n・ほか ${hits.length - SHOW} 件` : '';
+      const ok = confirm(
+        `GoFile → JD2: 次の ${hits.length} 件は、前に JDownloader 2 へ送っています。\n${lines.join('\n')}${more}\n\n` +
+          `すべて送りますか？（OK = すべて送る / キャンセル = 送らない）`,
+      );
+      return ok ? send(urls, opts) : false;
+    }
+    const dup = new Set(hits.map((x) => x.url));
+    const fresh = urls.filter((u) => !dup.has(u));
+    // 送れたら確認を閉じ、呼んだポップアップも閉じる。送信中なら確認を開いたままにする
+    const go = (list) => {
+      if (!send(list, opts)) return false;
+      onSent?.();
+    };
+    const rows = hits
+      .slice(0, SHOW)
+      .map(
+        (x) => `<li>
+                  <div class="truncate font-mono text-xs text-slate-300">${escapeHtml(x.url)}</div>
+                  <div class="text-xs text-slate-400">${escapeHtml(priorSendText(x))}</div></li>`,
+      )
+      .join('');
+    const more = hits.length > SHOW ? `<li class="text-xs text-slate-500">ほか ${hits.length - SHOW} 件</li>` : '';
+    ui.popup.open({
+      title: '前に送ったものが含まれています',
+      size: 'lg',
+      content: `<p class="mb-3 text-sm text-slate-400">次の ${hits.length} 件は、前に JDownloader 2 へ送っています。もう一度送ると、同じものをまたダウンロードすることがあります。</p>
+                <ul class="space-y-2">${rows}${more}</ul>`,
+      actions: [
+        { label: 'キャンセル', variant: 'ghost' },
+        ...(fresh.length
+          ? [{ label: `前に送っていないものだけ送る（${fresh.length} 件）`, variant: 'secondary', onClick: () => go(fresh) }]
+          : []),
+        { label: fresh.length ? `すべて送る（${urls.length} 件）` : 'もう一度送る', variant: 'primary', onClick: () => go(urls) },
+      ],
+    });
+    return false;
+  }
+
   // テキストから URL を取り出して送る。送るものが無いか、送信中で受け付けなかったら false。
-  function sendText(text, opts) {
+  //   check は sendChecked に渡す（{ onSent }）。
+  function sendText(text, opts, check) {
     if (busy()) return false;
     const { urls, skipped } = parseGofileUrls(text);
     if (!urls.length) {
@@ -477,7 +655,7 @@
       return false;
     }
     if (skipped) notify(`URL として読み取れなかった行 ${skipped} 件は送っていません`, 'warning');
-    return send(urls, opts);
+    return sendChecked(urls, opts, check);
   }
 
   // ---------------------------------------------------------------------------
@@ -838,13 +1016,13 @@
         {
           label: '送る',
           variant: 'primary',
-          // false を返すとポップアップを閉じない（送るものが無いときは開いたままにする）
-          onClick: () => {
+          // false を返すとポップアップを閉じない（送るものが無いときや、前に送ったものを確かめているときは開いたままにする）
+          onClick: (handle) => {
             const els = document.forms[URL_FORM_ID]?.elements;
             if (!els) return notify('入力欄を読み取れませんでした。送っていません', 'error');
             const text = els['gm-urls']?.value ?? '';
             const password = els['gm-urls-pwd']?.value ?? '';
-            return sendText(text, { ...readSendOptions(els), password });
+            return sendText(text, { ...readSendOptions(els), password }, { onSent: () => handle?.close() });
           },
         },
       ],
@@ -1172,6 +1350,7 @@
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('URL を指定して JDownloader 2 へ送る', runUrls);
     GM_registerMenuCommand('未送信の URL を送り直す', openQueue);
+    GM_registerMenuCommand('送信履歴', openHistory);
     GM_registerMenuCommand('設定', openSettings);
     GM_registerMenuCommand('自己診断（GoFile の部品と JD2 への接続を確かめる）', runDiagnosis);
   }
@@ -1197,38 +1376,38 @@
     const NO_CODE = 'このページの GoFile のコードが分かりません。GoFile の仕様が変わった可能性があります。';
 
     // どれも opts（保存先・開始方法・タブを閉じるか）を省くと設定の値で送る。
-    // ページでパスワードを入れていれば、それも渡す。
-    // 送り始めたら true、送らなかったら（知らせを出して）false を返す。
+    // ページでパスワードを入れていれば、それも渡す。前に送ったものなら確かめてから送る（check は sendChecked に渡す）。
+    // 送り始めたら true、送らなかったら（知らせを出して）・確かめているときは false を返す。
     const refuse = (message, type) => {
       notify(message, type);
       return false;
     };
 
     // 単一ファイルのページ：表示中のファイル
-    function sendCurrentFile(opts = {}) {
+    function sendCurrentFile(opts = {}, check) {
       if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const url = gofile.currentFileUrl();
       if (!url) return refuse(NO_CODE, 'error');
-      return send([url], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
+      return sendChecked([url], { password: pagePassword(), closeTab: closeTabSetting(), ...opts }, check);
     }
 
     // フォルダのページ：表示中のフォルダ全体
-    function sendCurrentFolder(opts = {}) {
+    function sendCurrentFolder(opts = {}, check) {
       if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const code = gofile.folderCode();
       if (!code) return refuse(NO_CODE, 'error');
-      return send([gofileUrl(code)], { password: pagePassword(), closeTab: closeTabSetting(), ...opts });
+      return sendChecked([gofileUrl(code)], { password: pagePassword(), closeTab: closeTabSetting(), ...opts }, check);
     }
 
     // フォルダのページ：選択した項目（続けてほかの項目も選ぶことがあるので、タブは閉じない）
-    function sendSelected(opts = {}) {
+    function sendSelected(opts = {}, check) {
       if (!gofile.isLoaded()) return refuse(NOT_LOADED, 'error');
       const entries = gofile.selectedEntries();
       if (!entries.length) return refuse('項目が選択されていません', 'warning');
       const folderCode = gofile.folderCode();
       const urls = entries.map((c) => gofile.entryUrl(c, folderCode)).filter(Boolean);
       if (urls.length < entries.length) notify(`URL が分からない項目 ${entries.length - urls.length} 件は送っていません`, 'warning');
-      return urls.length ? send(urls, { password: pagePassword(), ...opts, closeTab: false }) : false;
+      return urls.length ? sendChecked(urls, { password: pagePassword(), ...opts, closeTab: false }, check) : false;
     }
 
     // 送るもの・保存先・開始方法・タブを閉じるかを選んで送る
@@ -1268,14 +1447,15 @@
             variant: 'primary',
             // 送れなかったとき（送信中・選択が外れた・読み込み前など）は閉じずに残す
             //   （選んだ保存先などをやり直さずに、送るものを選び直したり少し待って押し直したりできるように）
-            onClick: () => {
+            onClick: (handle) => {
               if (busy()) return false;
               const els = document.forms[CHOOSE_FORM_ID]?.elements;
               if (!els) return notify('入力欄を読み取れませんでした。送っていません', 'error');
               const opts = readSendOptions(els);
               const action = { file: sendCurrentFile, folder: sendCurrentFolder, selected: sendSelected }[els.target?.value];
               if (!action) return refuse('送るものを選んでください', 'warning');
-              return action(opts);
+              // 前に送ったものを確かめたうえで送ったら、このポップアップも閉じる
+              return action(opts, { onSent: () => handle?.close() });
             },
           },
         ],
@@ -1314,6 +1494,11 @@
       const spacer = document.createElement('span');
       spacer.className = 'flex-1';
 
+      // 表示中のフォルダ（ファイル）を前に送っていれば出す。中身は updateSentBadge で合わせる。
+      const sent = document.createElement('span');
+      sent.id = SENT_ID;
+      sent.className = 'whitespace-nowrap px-1 text-xs text-emerald-400';
+
       // 未送信の URL があるときだけ出す。件数は updatePending で合わせる。
       const pending = document.createElement('button');
       pending.type = 'button';
@@ -1348,17 +1533,44 @@
               { type: 'separator' },
               { label: '保存先などを選んで送る…', icon: 'folder-cog', onClick: () => openChooser(fileView) },
               ...(left ? [{ label: `未送信の URL（${left}）…`, icon: 'rotate-cw', onClick: () => openQueue() }] : []),
+              { label: '送信履歴…', icon: 'history', onClick: () => openHistory() },
             ],
           });
         },
         true,
       );
 
-      row.append(title, spacer, pending, sendButton, iconButton(ICON.gear, '設定', openSettings));
+      row.append(title, sent, spacer, pending, sendButton, iconButton(ICON.gear, '設定', openSettings));
       bar.appendChild(row);
       updatePending(pending);
+      updateSentBadge(sent, fileView);
       return bar;
     }
+
+    // 送信済みの表示。mountBar から DOM が変わるたびに呼ばれるので、表示中の URL と履歴が変わったときだけ作り直す。
+    function updateSentBadge(el = document.getElementById(SENT_ID), fileView = gofile.isFileView()) {
+      if (!el) return;
+      const code = gofile.folderCode();
+      const url = fileView ? gofile.currentFileUrl() : code ? gofileUrl(code) : null;
+      const key = `${url}|${historyRev}`;
+      if (el.dataset.key === key) return;
+      el.dataset.key = key;
+      const hit = url ? priorSends([url])[0] : null;
+      el.style.display = hit ? '' : 'none';
+      el.textContent = !hit
+        ? ''
+        : hit.why === 'files'
+          ? `一部送信済み（ファイル ${hit.count} 件・${ago(hit.at)}）`
+          : `送信済み（${hit.why === 'folder' ? 'フォルダごと・' : ''}${ago(hit.at)}）`;
+      el.title = !hit
+        ? ''
+        : hit.why === 'files'
+          ? 'このフォルダの中のファイルを JDownloader 2 へ送ったことがあります'
+          : hit.why === 'folder'
+            ? 'このファイルを含むフォルダ全体を JDownloader 2 へ送ったことがあります'
+            : 'JDownloader 2 へ送ったことがあります';
+    }
+    onHistoryChange = () => updateSentBadge();
 
     function updatePending(el = document.getElementById(PENDING_ID)) {
       if (!el) return;
@@ -1395,7 +1607,7 @@
         existing?.remove();
         return;
       }
-      if (existing && existing.dataset.view === String(s.fileView)) return;
+      if (existing && existing.dataset.view === String(s.fileView)) return updateSentBadge(undefined, s.fileView);
       existing?.remove();
       const bar = buildBar(s.fileView);
       bar.dataset.view = String(s.fileView);
