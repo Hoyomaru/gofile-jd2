@@ -177,10 +177,11 @@
   const ui = { openMenu: null, popup: null, toast: null };
 
   // type: 'success' | 'warning' | 'error'。省略すると経過の知らせ（簡易版では表示しない）。
-  function notify(message, type) {
+  //   quiet: 利用者が操作していないときの知らせ（自動の送り直しなど）。簡易版でも alert を出さない。
+  function notify(message, type, { quiet = false } = {}) {
     if (ui.toast) return ui.toast(message, type ? { type } : {});
     (type === 'error' || type === 'warning' ? console.warn : console.log)(LOG, message);
-    if (type) alert(`GoFile → JD2: ${message}`);
+    if (type && !quiet) alert(`GoFile → JD2: ${message}`);
   }
 
   // ---------------------------------------------------------------------------
@@ -195,6 +196,8 @@
     autoStart: { key: 'cfg.autoStart', def: true },
     closeTab: { key: 'cfg.closeTab', def: false },
     dirs: { key: 'cfg.dirs', legacy: 'cfg.dir', def: [] },
+    autoResend: { key: 'cfg.autoResend', def: true },
+    warnDup: { key: 'cfg.warnDup', def: true },
   };
   const getCfg = (name) => GM_getValue(CFG[name].key) ?? CFG[name].def;
   const setCfg = (name, value) => GM_setValue(CFG[name].key, value);
@@ -202,6 +205,8 @@
   const jdUrlSetting = () => getCfg('jdUrl');
   const autoStartSetting = () => getCfg('autoStart');
   const closeTabSetting = () => getCfg('closeTab');
+  const autoResendSetting = () => getCfg('autoResend');
+  const warnDupSetting = () => getCfg('warnDup');
 
   // 保存先フォルダの一覧（1 行に 1 つ。| で区切っても可）。先頭が既定。空なら JD2 の既定の保存先。
   const parseDirs = (text) => [
@@ -236,12 +241,17 @@
   }
   const INVALID_JD_URL = "Click'n'Load アドレスの形が正しくありません（例: http://127.0.0.1:9666）";
 
+  let onSettingsChange = () => {}; // 未送信の自動の送り直しができたら差し替える
+
   // jdUrl は normalizeJdUrl を通した値を渡す
-  function saveSettings({ jdUrl, autoStart, dirs, closeTab }) {
+  function saveSettings({ jdUrl, autoStart, dirs, closeTab, autoResend, warnDup }) {
     setCfg('jdUrl', jdUrl || DEFAULT_JD_URL);
     setCfg('autoStart', !!autoStart);
     setCfg('dirs', parseDirs(dirs));
     setCfg('closeTab', !!closeTab);
+    setCfg('autoResend', !!autoResend);
+    setCfg('warnDup', !!warnDup);
+    onSettingsChange();
   }
 
   // ---------------------------------------------------------------------------
@@ -477,10 +487,40 @@
   //   許可すれば追加される）場合は取っておかない。
   //   パスワードは、ページで入れたものと同じく取っておいてから 24 時間（PW_TTL）で消す。
   //   URL・保存先・開始方法は残すので、そのあと送り直すと JD2 の GoFile プラグインがパスワードを聞いてくる。
+  //   送り直して JD2 が断った（タイムアウト・中断も含む）項目には failed（{ at, message }）を付け、
+  //   自動の送り直しでは送らない（手動の「送り直す」では送る）。
   // ---------------------------------------------------------------------------
   const QUEUE_KEY = 'queue';
   const QUEUE_LIST_ID = 'gm-jd-queue';
   let onQueueChange = () => {}; // ツールバーができたら差し替える
+
+  // 送り直しのタブ間の印（{ owner: タブの ID, until: 期限 }）。取れたタブだけが送り直す。
+  //   GM の値はタブ間で不可分に読み書きできないので、書いてから少し待って読み直し、自分のままなら取れたとする。
+  //   それでも同時に取れてしまったときのために、送る直前にもその項目がまだ取り置きにあるかを読み直す。
+  //   期限は送る項目ごとに延ばす（jdAdd のタイムアウト 60 秒より長く）。タブが途中で閉じられても期限で外れる。
+  const LOCK_KEY = 'queue.lock';
+  const LOCK_LEASE = 2 * 60 * 1000;
+  const LOCK_SETTLE = 500;
+  const TAB_ID = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function lockOwner() {
+    const l = GM_getValue(LOCK_KEY);
+    return l && typeof l.until === 'number' && l.until > Date.now() ? l.owner : null;
+  }
+  const lockedByOtherTab = () => ![null, TAB_ID].includes(lockOwner());
+  const holdQueueLock = () => GM_setValue(LOCK_KEY, { owner: TAB_ID, until: Date.now() + LOCK_LEASE });
+
+  async function acquireQueueLock() {
+    if (lockedByOtherTab()) return false;
+    holdQueueLock();
+    await sleep(LOCK_SETTLE);
+    return lockOwner() === TAB_ID;
+  }
+
+  function releaseQueueLock() {
+    if (GM_getValue(LOCK_KEY)?.owner === TAB_ID) GM_setValue(LOCK_KEY, null);
+  }
 
   function loadQueue() {
     const raw = GM_getValue(QUEUE_KEY);
@@ -502,6 +542,14 @@
   function saveQueue(q) {
     GM_setValue(QUEUE_KEY, q);
     onQueueChange();
+    scheduleAutoResend();
+  }
+
+  // 自動の送り直しで送る項目（JD2 が一度断ったものは除く）
+  const autoResendTargets = () => loadQueue().filter((e) => !e.failed);
+
+  function markFailed(id, message) {
+    saveQueue(loadQueue().map((e) => (e.id === id ? { ...e, failed: { at: Date.now(), message: String(message ?? '') } } : e)));
   }
 
   const queueUrlCount = (q = loadQueue()) => q.reduce((n, e) => n + e.urls.length, 0);
@@ -522,16 +570,28 @@
   }
 
   // 取っておいた送信を古い順に送り直す。JD2 にまだ接続できなければそこでやめる。
-  async function resendQueue() {
-    if (busy()) return;
-    const q = loadQueue();
-    if (!q.length) return notify('未送信の URL はありません', 'success');
+  //   auto: 自動の送り直し。送信中やほかのタブが送り直し中なら黙ってやめ、失敗の印が付いた項目は送らない。
+  async function resendQueue({ auto = false } = {}) {
+    if (auto ? sending : busy()) return;
+    const targets = () => (auto ? autoResendTargets() : loadQueue());
+    if (!targets().length) return auto ? undefined : notify('未送信の URL はありません', 'success');
+    const say = (message, type) => notify(message, type, { quiet: auto });
     sending = true;
-    notify(`未送信の ${queueUrlCount(q)} 件の URL を JDownloader 2 へ送信中…`);
     let sent = 0;
     let error = null;
     try {
+      if (!(await acquireQueueLock())) {
+        if (!auto) say('別のタブで未送信を送り直しています。少し待ってください', 'warning');
+        return;
+      }
+      // 印を取るまでの間に、ほかのタブが送ったかもしれないので読み直す
+      const q = targets();
+      if (!q.length) return;
+      say(`${auto ? 'JDownloader 2 が起動したので、' : ''}未送信の ${queueUrlCount(q)} 件の URL を JDownloader 2 へ送信中…`);
       for (const e of q) {
+        // ほかのタブが先に送った（または破棄した）ものは送らない
+        if (!loadQueue().some((x) => x.id === e.id)) continue;
+        holdQueueLock();
         try {
           await jdAdd(e.urls, e);
           sent += e.urls.length;
@@ -540,15 +600,72 @@
           console.error(LOG, err);
           error = err;
           if (err.offline) break;
+          markFailed(e.id, err.message);
         }
       }
     } finally {
+      releaseQueueLock();
       sending = false;
+      // 送っている途中で予約した確認は、自動で送るものが残っていなければ取り消す
+      if (!autoResendTargets().length) cancelAutoResend();
     }
+    if (!sent && !error) return;
+    const head = auto ? 'JDownloader 2 が起動したので、' : '';
+    if (!error) return say(`${head}未送信だった ${sent} 件の URL を JDownloader 2 へ送りました`, 'success');
+    // 自動で送っている途中で JD2 に接続できなくなったときは、次の確認に任せて黙っている
+    if (auto && error.offline && !sent) return;
     const left = queueUrlCount();
-    if (!error) return notify(`未送信だった ${sent} 件の URL を JDownloader 2 へ送りました`, 'success');
-    notify(`${sent ? `${sent} 件は送りましたが、` : ''}残りの ${left} 件を送れませんでした: ${error.message}`, 'error');
+    say(
+      `${head}${sent ? `${sent} 件は送りましたが、` : ''}残りの ${left} 件を送れませんでした: ${error.message}` +
+        (error.offline ? '' : '（JD2 が受け付けなかった項目は自動では送り直しません。「未送信」の一覧で確かめてください）'),
+      'error',
+    );
   }
+
+  // ---------------------------------------------------------------------------
+  // 未送信の自動の送り直し
+  //   未送信があるあいだ、GoFile のタブが RESEND_INTERVAL ごとに JD2 を確かめ（jdcheck.js）、
+  //   応答があれば送り直す。確かめた時刻はタブで共有し（CHECK_KEY）、タブがいくつあっても 1 回にまとめる。
+  //   ユーザースクリプトは GoFile のページでしか動かないので、GoFile のタブが 1 つも無いと送り直さない。
+  //   背景のタブのタイマーはブラウザが間引くので、間隔は延びることがある。
+  // ---------------------------------------------------------------------------
+  const CHECK_KEY = 'queue.lastCheck';
+  const RESEND_INTERVAL = 30 * 1000;
+  const RESEND_FIRST = 3 * 1000; // ページを開いた直後や設定を変えた直後
+  let resendTimer = null;
+
+  function scheduleAutoResend(delay = RESEND_INTERVAL) {
+    if (resendTimer || !autoResendSetting() || !autoResendTargets().length) return;
+    resendTimer = setTimeout(autoResendTick, delay);
+  }
+
+  function cancelAutoResend() {
+    clearTimeout(resendTimer);
+    resendTimer = null;
+  }
+
+  async function autoResendTick() {
+    resendTimer = null;
+    try {
+      if (!autoResendSetting() || !autoResendTargets().length || sending || lockedByOtherTab()) return;
+      const last = GM_getValue(CHECK_KEY);
+      const age = Date.now() - (typeof last === 'number' ? last : 0);
+      if (age >= 0 && age < RESEND_INTERVAL - 1000) return;
+      GM_setValue(CHECK_KEY, Date.now());
+      try {
+        await jdCheck();
+      } catch {
+        return; // まだ起動していない
+      }
+      await resendQueue({ auto: true });
+    } catch (e) {
+      console.error(LOG, e);
+    } finally {
+      scheduleAutoResend();
+    }
+  }
+
+  onSettingsChange = () => scheduleAutoResend(RESEND_FIRST);
 
   function discardQueue() {
     saveQueue([]);
@@ -598,6 +715,7 @@
           e.autoStart ? '自動で開始' : 'リンクグラバーで止める',
           ...(e.password ? ['パスワードあり'] : []),
           ...(e.passwordExpired ? ['パスワードは 24 時間たったので消しました'] : []),
+          ...(e.failed ? [`送れなかった理由: ${e.failed.message}（自動では送り直しません）`] : []),
         ];
         const urls = e.urls
           .slice(0, SHOW)
@@ -644,15 +762,18 @@
     });
   }
 
-  // 別のタブで未送信が増減したときも、ツールバーの表示を合わせる
+  // 別のタブで未送信が増減したときも、ツールバーの表示を合わせ、自動の送り直しを始める
   if (typeof GM_addValueChangeListener === 'function') {
     GM_addValueChangeListener(QUEUE_KEY, (_name, _old, _new, remote) => {
-      if (remote) onQueueChange();
+      if (!remote) return;
+      onQueueChange();
+      scheduleAutoResend();
     });
   }
 
   // 期限を過ぎたパスワードを、一覧を開かなくても消しておく
   loadQueue();
+  scheduleAutoResend(RESEND_FIRST);
 
   // ---------------------------------------------------------------------------
   // 送り方の入力欄（保存先・開始方法・タブを閉じるか）。URL 指定と「保存先などを選んで送る」で使う。
@@ -802,8 +923,8 @@
     const autoStart = confirm(
       '送ったらリンクグラバーを経由せずダウンロードを開始しますか？\n（OK = 開始する / キャンセル = リンクグラバーで止める）',
     );
-    // タブを閉じる設定はツールバーからの送信にしか効かないので、簡易版では変えない
-    saveSettings({ jdUrl, autoStart, dirs, closeTab: closeTabSetting() });
+    // タブを閉じる・自動の送り直し・前に送ったものの確認は、簡易版では変えない（今の値のまま）
+    saveSettings({ jdUrl, autoStart, dirs, closeTab: closeTabSetting(), autoResend: autoResendSetting(), warnDup: warnDupSetting() });
     const { ok, message } = await testConnection(jdUrlSetting());
     notify(`設定を保存しました。${message}`, ok ? 'success' : 'error');
   }
@@ -835,6 +956,14 @@
             <input name="closeTab" type="checkbox" ${closeTabSetting() ? 'checked' : ''}>
             「このフォルダ全体」「このファイル」で送れたらタブを閉じる
           </label>
+          <label class="flex items-center gap-2 text-sm text-slate-300">
+            <input name="autoResend" type="checkbox" ${autoResendSetting() ? 'checked' : ''}>
+            JD2 が起動したら未送信を自動で送り直す
+          </label>
+          <label class="flex items-center gap-2 text-sm text-slate-300">
+            <input name="warnDup" type="checkbox" ${warnDupSetting() ? 'checked' : ''}>
+            前に送ったものを送るときは確かめる
+          </label>
           <button type="button" data-gm-act="test" class="w-full rounded-lg border border-sky-500/70 px-3 py-2 text-sky-400 hover:bg-white/5">接続テスト</button>
         </form>`,
       actions: [
@@ -851,7 +980,14 @@
               notify(INVALID_JD_URL, 'error');
               return false;
             }
-            saveSettings({ jdUrl, autoStart: els.autoStart.checked, dirs: els.dirs.value, closeTab: els.closeTab.checked });
+            saveSettings({
+              jdUrl,
+              autoStart: els.autoStart.checked,
+              dirs: els.dirs.value,
+              closeTab: els.closeTab.checked,
+              autoResend: els.autoResend?.checked,
+              warnDup: els.warnDup?.checked,
+            });
             notify('設定を保存しました', 'success');
           },
         },
