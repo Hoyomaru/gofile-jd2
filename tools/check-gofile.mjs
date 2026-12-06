@@ -101,6 +101,12 @@ export function checkGofile({ modules, css, icons, userscript }) {
   row('/js/ui/popup.js の popup（open）', exportsName(popup, 'popup') && /\bopen\b/.test(popup), popup ? 'export を探した' : '読めない');
   row('/js/ui/toast.js の toast', exportsName(toast, 'toast'), toast ? 'export を探した' : '読めない');
   row('popup の onClick が false を返すと閉じない', /onClick\?\.\([^)]*\)\s*===\s*false/.test(popup), 'onClick?.(…) === false');
+  // 前に送ったものの確認を、URL 指定などのポップアップの上に重ねて出し、送ったら下のポップアップを handle.close() で閉じる
+  row(
+    'popup を重ねて開け、onClick に handle（close を持つ）を渡す',
+    /pushLayer\(/.test(popup) && /onClick\?\.\(\s*handle\s*\)/.test(popup) && /const handle = \{[\s\S]*?\bclose\b/.test(popup),
+    'pushLayer(…)・onClick?.(handle)・handle.close',
+  );
   row("openMenu の項目の種類 'label'・'separator'", /'label'/.test(menu) && /'separator'/.test(menu), '');
   row(
     'toast の type（success / warning / error）',

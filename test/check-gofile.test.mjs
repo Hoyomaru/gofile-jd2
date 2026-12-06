@@ -9,7 +9,7 @@ const goodModules = () =>
     ['/js/ui/menu.js', `export function openMenu({ anchor, items }) { if (item.type === 'label') {} if (item.type === 'separator') {} }`],
     [
       '/js/ui/popup.js',
-      `function open(o) { const keepOpen = action.onClick?.(handle) === false; }\nexport const popup = { open, closeAll };`,
+      `function open(o) { const layer = pushLayer({}); const handle = { root, close }; const keepOpen = action.onClick?.(handle) === false; }\nexport const popup = { open, closeAll };`,
     ],
     ['/js/ui/toast.js', `export function toast(input, options = {}) { const t = { success: 1, warning: 2, error: 3 }; }`],
     [
@@ -54,6 +54,13 @@ const failed = (rows) => rows.filter((r) => !r.ok).map((r) => r.name);
 test('今の GoFile と同じ形ならすべて ✔', () => {
   const rows = checkGofile({ modules: goodModules(), css, icons, userscript });
   assert.deepEqual(failed(rows), []);
+});
+
+test('popup が onClick に handle を渡さなくなったら ✖（前に送ったものの確認から下のポップアップを閉じられない）', () => {
+  const modules = goodModules();
+  modules.set('/js/ui/popup.js', modules.get('/js/ui/popup.js').replace('onClick?.(handle)', 'onClick?.()'));
+  const rows = checkGofile({ modules, css, icons, userscript });
+  assert.deepEqual(failed(rows), ['popup を重ねて開け、onClick に handle（close を持つ）を渡す']);
 });
 
 test('loadSeq がクラスフィールドになったら ✖（セッターで捕まえられない）', () => {

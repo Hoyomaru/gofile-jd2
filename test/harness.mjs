@@ -91,9 +91,33 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
   const findById = (id) =>
     elements[id] ?? findElement(fmToolbar, (e) => e.id === id && !e.removed) ?? findElement(fmRoot, (e) => e.id === id && !e.removed);
 
+  // 1 秒以上のタイマー（自動の送り直しの間隔・タブを閉じるまでの間など）は動かさずに溜め、runTimers で動かす。
+  //   短いもの（タブ間の印の確かめ待ちなど）はすぐ動かす（テストを待たせないため）。
+  const timers = [];
+  const fakeSetTimeout = (fn, ms = 0) => {
+    if (ms >= 1000) {
+      const t = { fn, ms };
+      timers.push(t);
+      return t;
+    }
+    return setTimeout(fn, 0);
+  };
+  const fakeClearTimeout = (t) => {
+    const i = timers.indexOf(t);
+    if (i >= 0) timers.splice(i, 1);
+    else clearTimeout(t);
+  };
+  const valueListeners = {}; // GM_addValueChangeListener で受けたもの（キーごと）
+  const observers = []; // MutationObserver のコールバック
+
   globalThis.__gofileUi = {
     openMenu: (o) => menus.push(o),
-    popupOpen: (o) => popups.push(o),
+    // GoFile の popup.open と同じく handle を返す。close されたら o.closed を立てる
+    popupOpen: (o) => {
+      popups.push(o);
+      o.handle = { close: () => (o.closed = true) };
+      return o.handle;
+    },
     toast: (message, o) => notices.push({ message, type: o?.type }),
   };
 
@@ -102,7 +126,7 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     GM_getValue: (k) => store[k],
     GM_setValue: (k, v) => (store[k] = v),
     GM_registerMenuCommand: (name, fn) => (menu[name] = fn),
-    GM_addValueChangeListener: noop,
+    GM_addValueChangeListener: (k, fn) => (valueListeners[k] ??= []).push(fn),
     GM_xmlhttpRequest: (req) => {
       requests.push(req);
       (respond ?? ((r) => r.onload({ status: 200, responseText: '' })))(req, requests.length - 1);
@@ -110,6 +134,7 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     location: { href: `https://gofile.io/d/abc${hash}`, origin: 'https://gofile.io', pathname: '/d/abc', hash },
     document: {
       readyState: 'complete',
+      visibilityState: 'visible',
       addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
       body: null,
       forms,
@@ -120,16 +145,19 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     },
     window: { postMessage: noop, close: noop },
     MutationObserver: class {
+      constructor(fn) {
+        observers.push(fn);
+      }
       observe() {}
     },
-    requestAnimationFrame: noop,
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
     prompt: () => promptAnswer,
     alert: (message) => notices.push({ message, type: 'alert' }),
     confirm: () => confirmAnswer,
     URL,
     URLSearchParams,
-    setTimeout,
-    clearTimeout,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
     Promise,
   };
   ctx.unsafeWindow = { Object };
@@ -163,10 +191,28 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     forms,
     elements,
     sentBodies,
-    tick: async (n = 5) => {
+    tick: async (n = 20) => {
       for (let i = 0; i < n; i++) await tick();
     },
     // document に届いたことにしてイベントを渡す（ev は target・key などを持つ偽物でよい）
+    timers,
+    // 溜めたタイマーを（いま溜まっている分だけ）動かす
+    runTimers: async () => {
+      for (const t of timers.splice(0)) await t.fn();
+      for (let i = 0; i < 20; i++) await tick();
+    },
+    // ページの DOM が変わったことにする（MutationObserver を呼ぶ）
+    mutate: async () => {
+      for (const fn of observers) fn([]);
+      for (let i = 0; i < 20; i++) await tick();
+    },
+    // ほかのタブが GM の値を書き換えたことにする
+    remoteSet: async (k, v) => {
+      const old = store[k];
+      store[k] = v;
+      for (const fn of valueListeners[k] ?? []) await fn(k, old, v, true);
+      for (let i = 0; i < 20; i++) await tick();
+    },
     fire: async (type, ev) => {
       for (const fn of listeners[type] ?? []) await fn({ preventDefault: noop, stopPropagation: noop, ...ev });
     },
@@ -197,5 +243,5 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
 export function clickAction(popup, label) {
   const a = popup.actions.find((x) => x.label === label);
   if (!a) throw new Error(`ボタンがありません: ${label}`);
-  return a.onClick?.();
+  return a.onClick?.(popup.handle);
 }
