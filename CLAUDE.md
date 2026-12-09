@@ -29,5 +29,6 @@ node --experimental-vm-modules --test 'test/**/*.test.mjs'
 - GoFile の内部（FileManager・DOM・`/js/ui/*.js`）を読む処理は、ファイル冒頭の `gofile` オブジェクトにまとめる。新しい依存点を足したら、README の「GoFile への依存点」の表と `tools/check-gofile.mjs`（週次の点検）も直す。
 - `test/harness.mjs` は GoFile と JD2 を作り物に差し替える。テストから外へ通信しない。見た目や GoFile 自身との組み合わせは実際のページで確かめる必要がある（PR の「確かめたこと」に書く）。
 - gofile-tab-cleaner への知らせ（`window.postMessage({ source: 'gofile-jd2', type: 'sent', urls }, location.origin)`）の形を変えるときは、tab-cleaner 側と両方の README も一緒に直す。JD2 が受け付けたときだけ出す。
+- 実際のページでの確かめは、Python の Playwright＋Edge（`channel='msedge'`）で GM_* を差し替えた関数にスクリプトを流し込めばできる（JD2 への通信は差し替えで止める）。ページの読み込み後に流すと、Tampermonkey の注入が GoFile より遅れた場合（FileManager を捕まえ損ねる）も確かめられる。
 - 書式だけを変えたコミットは `.git-blame-ignore-revs` に書く。
 - 残っている課題：`@connect *` を絞る（ふだん `localhost`・`127.0.0.1` しか使わないなら外せる）。
