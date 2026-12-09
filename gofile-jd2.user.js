@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GoFile → JD2
 // @namespace    gofile-jd2
-// @version      0.12.0
+// @version      0.12.1
 // @description  GoFile のページにツールバーを追加し、GoFile の URL を Click'n'Load で JDownloader 2 へ渡す。中身の取得とフォルダ構造の再現は JD2 の GoFile プラグインに任せる。
 // @author       Hoyomaru
 // @license      MIT
@@ -41,9 +41,13 @@
   // FileManager のコンストラクタが `this.loadSeq = 0` を代入した瞬間に拾う。
   // ページのスクリプトより先に仕掛ける必要があるので document-start で同期的に行う。
   // 表示中のフォルダと選択状態を知るためだけに使う。
+  //   Tampermonkey（MV3）は document-start でも GoFile より遅れて動くことがあり、そのときは
+  //   コンストラクタの代入に間に合わない。そのときは gofile.recapture() で GoFile に作り直させて拾う。
   // ---------------------------------------------------------------------------
   let fm = null;
-  const pageObject = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).Object;
+  let recaptureTried = false;
+  const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const pageObject = pageWindow.Object;
   pageObject.defineProperty(pageObject.prototype, 'loadSeq', {
     set(val) {
       pageObject.defineProperty(this, 'loadSeq', { value: val, writable: true, configurable: true, enumerable: true });
@@ -88,6 +92,18 @@
     },
 
     hasFileManagerRoot: () => !!document.querySelector('#fm-root'),
+
+    // FileManager を捕まえ損ねていたら（ファイル管理部分はあるのに fm が無い）、GoFile のルーターに
+    //   popstate を送って今のページを描き直させる。描き直しで FileManager が作り直され、そのコンストラクタの
+    //   loadSeq の代入を冒頭のセッターで拾える。一覧は GoFile のキャッシュから出るので、読み込み直しはしない。
+    //   うまくいかなくても繰り返さないよう、1 回だけ。送ったら true
+    recapture() {
+      if (fm || recaptureTried || !gofile.hasFileManagerRoot()) return false;
+      recaptureTried = true;
+      console.log(LOG, 'FileManager を捕まえ損ねたので、GoFile に今のページを描き直させます');
+      pageWindow.dispatchEvent(new pageWindow.PopStateEvent('popstate', { state: pageWindow.history.state }));
+      return true;
+    },
 
     isLoaded: () => !!fm?.state?.folder,
 
@@ -1200,7 +1216,11 @@
     row(
       'FileManager の捕捉（loadSeq）',
       fm ? 'ok' : 'ng',
-      fm ? '捕捉できた' : '捕捉できない（コンストラクタが loadSeq を代入しなくなった？）',
+      fm
+        ? '捕捉できた'
+        : recaptureTried
+          ? '描き直させても捕捉できない（コンストラクタが loadSeq を代入しなくなった？）'
+          : '捕捉できない（ファイル管理部分が出るのを待っている、またはコンストラクタが loadSeq を代入しなくなった？）',
     );
     if (!fm) return rows;
 
@@ -1600,6 +1620,7 @@
     }
 
     function mountBar() {
+      gofile.recapture();
       watchHook();
       const existing = document.getElementById(BAR_ID);
       const s = gofile.barState();

@@ -35,6 +35,22 @@ const goodModules = () =>
 }`,
     ],
     [
+      '/js/core/router.js',
+      `class Router { start() { window.addEventListener('popstate', this.#onPopState); }
+  #onPopState = () => {
+    if (consumeBackForLayer()) return;
+    this.#render(location.pathname, { scroll: false });
+  };
+}`,
+    ],
+    [
+      '/js/pages/files.js',
+      `return { onMount(outlet, ctx) {
+      manager = new FileManager({ root: $('#fm-root', outlet), params: ctx.params });
+      manager.mount();
+    } };`,
+    ],
+    [
       '/js/files/templates.js',
       `'<div id="fm-root"></div><div id="fm-toolbar"></div><form data-fm="password"><input type="password" name="password"></form>'`,
     ],
@@ -138,4 +154,15 @@ test('相対の import（静的・動的）をたどってモジュールを集�
   };
   const modules = await crawl(async (p) => site[p] ?? null, ['/js/app.js']);
   assert.deepEqual([...modules.keys()], ['/js/app.js', '/js/pages/index.js', '/js/pages/files.js', '/js/files/manager.js']);
+});
+
+test('ルーターが popstate で描き直さなくなったら ✖（捕まえ損ねたときに作り直させられない）', () => {
+  const modules = goodModules();
+  modules.set(
+    '/js/core/router.js',
+    modules.get('/js/core/router.js').replace('this.#render(location.pathname', 'this.#restore(location.pathname'),
+  );
+  assert.deepEqual(failed(checkGofile({ modules, css, icons, userscript })), [
+    'popstate で今のページを描き直し、FileManager を作り直す（捕まえ損ねたときに使う）',
+  ]);
 });

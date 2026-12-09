@@ -146,6 +146,15 @@ export function checkGofile({ modules, css, icons, userscript }) {
     row('パスワードを params.contentId と gate.contentId で覚える', /params\.contentId[^\n]*gate\??\.contentId/.test(fm), 'unlockFolder');
   }
 
+  // 捕まえ損ねたときの作り直し（gofile.recapture）: ルーターが popstate で今のページを描き直し、
+  //   ファイルのページの onMount が FileManager を new し直すこと
+  const router = [...modules.values()].find((src) => /addEventListener\(\s*'popstate'/.test(src)) ?? '';
+  row(
+    'popstate で今のページを描き直し、FileManager を作り直す（捕まえ損ねたときに使う）',
+    /#onPopState\s*=[\s\S]{0,400}?#render\(\s*location\.pathname/.test(router) && /onMount\([^)]*\)\s*\{[^}]*new\s+FileManager\(/.test(all),
+    router ? '' : "addEventListener('popstate' が見つからない",
+  );
+
   // DOM
   row('#fm-root', /id=["']fm-root["']/.test(all), '');
   row('#fm-toolbar', /id=["']fm-toolbar["']/.test(all), '');

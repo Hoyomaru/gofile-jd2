@@ -158,7 +158,7 @@ GoFile の内部の仕組みを使っているので、GoFile の更新で壊れ
 
 | 依存しているもの | 使っている箇所 | 壊れたときの症状 |
 |---|---|---|
-| FileManager のコンストラクタが `this.loadSeq = 0` を代入すること（`Object.prototype.loadSeq` のセッターで捕まえる）。クラスフィールド構文（`loadSeq = 0;`）に変わるとセッターを通らない | 冒頭の捕捉部分 | 警告「ツールバーを表示できません（FileManager を捕捉できない）」 |
+| FileManager のコンストラクタが `this.loadSeq = 0` を代入すること（`Object.prototype.loadSeq` のセッターで捕まえる）。クラスフィールド構文（`loadSeq = 0;`）に変わるとセッターを通らない。Tampermonkey（MV3）の注入が GoFile より遅れて代入に間に合わなかったときは、`popstate` を 1 回送って GoFile のルーターに今のページを描き直させ、作り直された FileManager を捕まえる（GoFile のルーターが `popstate` で同じ URL のページを作り直すことにも頼っている） | 冒頭の捕捉部分、`gofile.recapture()` | 警告「ツールバーを表示できません（FileManager を捕捉できない）」。自己診断は「描き直させても捕捉できない」 |
 | FileManager の `state`（`status === 'ready'`、`selection` が Set、`folder.children` / `contents`、`items`、`fileView`、`folder.code`）、`params.contentId`、`root`、`destroyed`。一覧の項目の `id` / `type` / `code` | `gofile` オブジェクト | `status` 自体が無いと警告が出る。値や名前が変わっただけだと、ツールバーが出ない・選択が数えられないなど、警告なしで動かなくなる |
 | DOM の `#fm-root`（ファイル管理部分）と `#fm-toolbar`（ツールバーの挿入先） | `gofile.barState()` など | 警告「ツールバーを表示できません（#fm-toolbar が見つからない）」。`#fm-root` が変わると警告も出ない |
 | 単一ファイルのページの URL が `/d/<コード>`（＋`#file=<ID>`）の形であること | `gofile.currentFileUrl()` | 「このファイル」でエラーのトースト |
