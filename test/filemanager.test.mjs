@@ -116,3 +116,36 @@ test('自己診断が開いていなければ Esc には何もしない', async 
   await t.fire('keydown', { key: 'Escape', stopPropagation: () => (stopped = true) });
   assert.equal(stopped, false);
 });
+
+// Tampermonkey（MV3）の注入が GoFile より遅れると、FileManager のコンストラクタの loadSeq の代入に間に合わない。
+//   そのときは popstate で GoFile に今のページを描き直させ、作り直された FileManager を拾う。
+test('GoFile より遅れて動いたときは、popstate で描き直させて FileManager を拾い、ツールバーを置く', async () => {
+  const t = await load({ fileManager: folderPage(), late: true });
+  assert.equal(t.popstates.length, 1, 'popstate を 1 回だけ送る');
+  assert.equal(t.popstates[0].type, 'popstate');
+  await t.mutate(); // GoFile が描き直した
+  assert.ok(t.bar(), 'ツールバーがある');
+  t.clickSendMenu('このフォルダ全体');
+  await t.tick();
+  assert.equal(t.sentBodies()[0].urls, 'https://gofile.io/d/abc');
+});
+
+test('間に合って FileManager を拾えたときは、popstate を送らない', async () => {
+  const t = await load({ fileManager: folderPage() });
+  await t.mutate();
+  assert.equal(t.popstates.length, 0);
+});
+
+test('ファイル管理部分の無いページでは、popstate を送らない', async () => {
+  const t = await load();
+  await t.mutate();
+  assert.equal(t.popstates.length, 0);
+});
+
+test('描き直させても拾えなかったときは、popstate を繰り返さない', async () => {
+  const t = await load({ fileManager: folderPage(), late: 'stuck' });
+  await t.mutate();
+  await t.mutate();
+  assert.equal(t.popstates.length, 1);
+  assert.equal(t.bar(), null);
+});

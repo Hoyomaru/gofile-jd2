@@ -69,9 +69,11 @@ const findElement = (root, pred) => {
  * @param {(req, i) => void} [opts.respond]  GM_xmlhttpRequest への応答。省略すると 200 を返す
  * @param {object} [opts.fileManager]  GoFile の FileManager の代わり（{ state, params }）。
  *   渡すと loadSeq の捕捉を通してスクリプトに拾わせ、#fm-toolbar（単一ファイルなら #fm-root）を用意する
+ * @param {boolean|'stuck'} [opts.late]  スクリプトが GoFile より遅れて動いたことにする（FileManager はスクリプトより先に作られていて
+ *   捕捉できない）。popstate が来たら GoFile のルーターと同じく FileManager を作り直す。'stuck' なら作り直さない
  * @param {string} [opts.hash]  location.hash
  */
-export async function load({ values = {}, withUi = true, respond, fileManager, hash = '' } = {}) {
+export async function load({ values = {}, withUi = true, respond, fileManager, late = false, hash = '' } = {}) {
   const store = structuredClone(values);
   const menu = {};
   const requests = [];
@@ -160,7 +162,27 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     clearTimeout: fakeClearTimeout,
     Promise,
   };
-  ctx.unsafeWindow = { Object };
+  // ページの window。popstate を受けたら（GoFile のルーターの代わりに）FileManager を作り直す
+  const popstates = [];
+  let fm = null;
+  const createFileManager = () => {
+    fm = { root: { isConnected: true }, destroyed: false, params: { contentId: 'abc' }, ...fileManager };
+    fm.loadSeq = 0; // GoFile の FileManager のコンストラクタと同じ
+  };
+  ctx.unsafeWindow = {
+    Object,
+    history: { state: null },
+    PopStateEvent: class {
+      constructor(type, init) {
+        Object.assign(this, { type }, init);
+      }
+    },
+    dispatchEvent: (ev) => {
+      popstates.push(ev);
+      if (ev.type === 'popstate' && fileManager && late !== 'stuck') createFileManager();
+      return true;
+    },
+  };
 
   const script = new vm.Script(src, {
     filename: 'gofile-jd2.user.js',
@@ -170,14 +192,14 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
       return uiModule(name);
     },
   });
+  // 遅れて動いたことにするなら、FileManager はスクリプトより先に（セッターが無いうちに）作られている
+  if (late && fileManager) {
+    fm = { root: { isConnected: true }, destroyed: false, params: { contentId: 'abc' }, ...fileManager, loadSeq: 0 };
+  }
   script.runInNewContext(ctx);
   // GoFile の FileManager のコンストラクタと同じく loadSeq を代入して、スクリプトに捕捉させる
   //   （unsafeWindow.Object がこの realm の Object なので、ここで作ったオブジェクトで捕まる）
-  let fm = null;
-  if (fileManager) {
-    fm = { root: { isConnected: true }, destroyed: false, params: { contentId: 'abc' }, ...fileManager };
-    fm.loadSeq = 0;
-  }
+  if (fileManager && !late) createFileManager();
   for (let i = 0; i < 5; i++) await tick(); // start() の import を待つ
 
   const sentBodies = () => requests.map((r) => Object.fromEntries(new URLSearchParams(r.data ?? '')));
@@ -220,7 +242,10 @@ export async function load({ values = {}, withUi = true, respond, fileManager, h
     setConfirm: (v) => (confirmAnswer = v),
     // メニューの「URL を指定して…」を開く
     openUrlForm: () => menu['URL を指定して JDownloader 2 へ送る'](),
-    fm,
+    get fm() {
+      return fm;
+    },
+    popstates,
     // 置かれたツールバー（無ければ null）
     bar: () => findById('gm-jd-bar'),
     // ツールバーの「JD2 へ送る」を押して、メニューの項目（ラベルで始まるもの）を押す。onClick の戻り値を返す
