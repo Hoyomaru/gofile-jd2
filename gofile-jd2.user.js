@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GoFile → JD2
 // @namespace    gofile-jd2
-// @version      0.12.1
+// @version      0.13.0
 // @description  GoFile のページにツールバーを追加し、GoFile の URL を Click'n'Load で JDownloader 2 へ渡す。中身の取得とフォルダ構造の再現は JD2 の GoFile プラグインに任せる。
 // @author       Hoyomaru
 // @license      MIT
@@ -35,6 +35,15 @@
   const CHOOSE_FORM_ID = 'gm-jd-choose';
   const PENDING_ID = 'gm-jd-pending';
   const SENT_ID = 'gm-jd-sent';
+
+  // このスクリプトは拡張機能 Gofile Tab Cleaner（v0.11.0 以降）に移った。
+  //   拡張機能が入っているか（拡張機能のブリッジが document_start で <html data-gofile-tab-cleaner-jd2="1"> を付ける）
+  const extensionPresent = () => document.documentElement?.dataset?.gofileTabCleanerJd2 === '1';
+  //   入っていないときは、移ったことを一度だけ知らせる
+  const MOVED_KEY = 'movedNotice';
+  const MOVED_MESSAGE =
+    'GoFile → JD2 は拡張機能「Gofile Tab Cleaner」（v0.11.0 以降）に移りました。このスクリプトの更新はこれで最後です。' +
+    'https://github.com/Hoyomaru/gofile-tab-cleaner から入れて、このスクリプトは削除してください';
 
   // ---------------------------------------------------------------------------
   // FileManager の捕捉（gofile-enhanced と同じ手法）
@@ -829,7 +838,7 @@
   let resendTimer = null;
 
   function scheduleAutoResend(delay = RESEND_INTERVAL) {
-    if (resendTimer || !autoResendSetting() || !autoResendTargets().length) return;
+    if (resendTimer || extensionPresent() || !autoResendSetting() || !autoResendTargets().length) return;
     resendTimer = setTimeout(autoResendTick, delay);
   }
 
@@ -841,7 +850,7 @@
   async function autoResendTick() {
     resendTimer = null;
     try {
-      if (!autoResendSetting() || !autoResendTargets().length || sending || lockedByOtherTab()) return;
+      if (extensionPresent() || !autoResendSetting() || !autoResendTargets().length || sending || lockedByOtherTab()) return;
       const last = GM_getValue(CHECK_KEY);
       const age = Date.now() - (typeof last === 'number' ? last : 0);
       if (age >= 0 && age < RESEND_INTERVAL - 1000) return;
@@ -1650,14 +1659,31 @@
     mountBar();
   }
 
-  const boot = () =>
-    start().catch((e) => {
-      startError = e?.message || String(e);
+  // 拡張機能 Gofile Tab Cleaner（v0.11.0 以降）が入っているときは、ツールバーはそちらが出すので、このスクリプトは動かない
+  //   （二重にツールバーを出さない・未送信を二重に送り直さない）。拡張機能のブリッジが <html> に付ける印を見る
+  const boot = () => {
+    if (extensionPresent()) {
+      cancelAutoResend();
       showBanner(
-        '起動できませんでした',
-        `GoFile の仕様が変わった可能性があります。Tampermonkey のメニューから簡易版の「URL を指定して JDownloader 2 へ送る」と「設定」は使えます。どの部品が読めないかは、メニューの「自己診断」で一覧にできます。詳細: ${startError}`,
+        'このスクリプトは使われていません',
+        '拡張機能「Gofile Tab Cleaner」に同じ機能が入っているので、ツールバーはそちらが出します。Tampermonkey / Violentmonkey から「GoFile → JD2」を削除してください。',
       );
-    });
+      return;
+    }
+    start()
+      .then(() => {
+        if (GM_getValue(MOVED_KEY)) return;
+        GM_setValue(MOVED_KEY, Date.now());
+        notify(MOVED_MESSAGE, 'warning');
+      })
+      .catch((e) => {
+        startError = e?.message || String(e);
+        showBanner(
+          '起動できませんでした',
+          `GoFile の仕様が変わった可能性があります。Tampermonkey のメニューから簡易版の「URL を指定して JDownloader 2 へ送る」と「設定」は使えます。どの部品が読めないかは、メニューの「自己診断」で一覧にできます。詳細: ${startError}`,
+        );
+      });
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
 })();
