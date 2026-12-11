@@ -50,7 +50,7 @@ Tampermonkey / Violentmonkey が自動で更新します。インストール直
 
 送信中は「送信中…」と表示し、終わるまでは次の送信を受け付けません。
 
-[gofile-tab-cleaner](https://github.com/Hoyomaru/gofile-tab-cleaner) v0.7.0 以降と一緒に使うと、JD2 へ送ったコンテンツを次に開いたときに自動で閉じます（送れたときにページへ知らせを出し、gofile-tab-cleaner が受け取ります）。
+[gofile-tab-cleaner](https://github.com/Hoyomaru/gofile-tab-cleaner) v0.7.0 以降と一緒に使うと、JD2 へ送ったコンテンツを次に開いたときに自動で閉じます（送れたときにページへ知らせを出し、gofile-tab-cleaner が受け取ります）。gofile-tab-cleaner は、JD2 のローカル API（JD2 の詳細設定の「Deprecated Api」）につながるときは、JD2 で全部落とし終えたのを見届けてから「済み」にします。つながらないときは、送れた時点で済みにします。
 
 ### パスワード付きのフォルダ
 
@@ -177,7 +177,7 @@ GoFile の内部の仕組みを使っているので、GoFile の更新で壊れ
 
 ### gofile-tab-cleaner との約束
 
-JD2 へ送れたら、そのページに次の知らせを出します（`jdAdd` の最後）。[gofile-tab-cleaner](https://github.com/Hoyomaru/gofile-tab-cleaner) v0.7.0 以降の `content.js` が受け取り、そのコンテンツを「ダウンロード済み」として覚えて、次に開いたタブを閉じます。
+JD2 へ送れたら、そのページに次の知らせを出します（`jdAdd` の最後）。[gofile-tab-cleaner](https://github.com/Hoyomaru/gofile-tab-cleaner) v0.7.0 以降の content script が受け取り、そのコンテンツを「ダウンロード済み」として覚えて、次に開いたタブを閉じます。JD2 のローカル API につながるときは、受け取った時点ではまだ済みにせず、JD2 で落とし終えたのを見届けてから済みにします（知らせの形は同じです）。
 
 ```js
 window.postMessage({ source: 'gofile-jd2', type: 'sent', urls: [/* 送った URL */] }, location.origin)
@@ -187,10 +187,10 @@ window.postMessage({ source: 'gofile-jd2', type: 'sent', urls: [/* 送った URL
 |---|---|
 | 出すとき | JD2 が受け付けたときだけ（失敗・未送信に回したときは出さない） |
 | `urls` | JD2 に渡した URL そのもの。フォルダは `https://gofile.io/d/<コード>`、ファイルは `…/d/<フォルダ>#file=<ID>` |
-| 受け取る側の扱い | `#file=` 付きは覚えない（フォルダの一部だけ送ったときに、残りを取りに戻れなくならないように）。送ったタブ自身は閉じない |
+| 受け取る側の扱い | `#file=` 付きは覚えない（フォルダの一部だけ送ったときに、残りを取りに戻れなくならないように）。送ったタブ自身は閉じない。JD2 につながるときは、JD2 のダウンロード一覧のリンクの URL（`https://gofile.io/d/<コード>` のまま入る）で送ったものと結び付け、全部落とし終えてから済みにする |
 | 受け取る側の確かめ | 同じページ（`e.source === window`、同じ origin）から出たもので、`source`・`type`・`urls`（配列）がこの形のものだけ |
 
-形を変えるときは、gofile-tab-cleaner の `content.js`（受け取り）と `background.js` の `markDone`（URL から ID を取り出す）も一緒に直し、両方の README の版の条件を書き換えます。
+形を変えるときは、gofile-tab-cleaner の `src/entrypoints/content.ts`（受け取り）と `src/background/done.ts` の `markDone`（URL から ID を取り出す）も一緒に直し、両方の README の版の条件を書き換えます。
 
 ## ライセンス
 
