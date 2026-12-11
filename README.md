@@ -1,5 +1,12 @@
 # GoFile → JD2
 
+> [!IMPORTANT]
+> **この機能は拡張機能 [Gofile Tab Cleaner](https://github.com/Hoyomaru/gofile-tab-cleaner)（v0.11.0 以降）に移りました。** このユーザースクリプトの更新は v0.13.0 が最後です。
+>
+> - Gofile Tab Cleaner を入れて、Tampermonkey / Violentmonkey から「GoFile → JD2」を削除してください。ツールバー・送り方・未送信・送信履歴・自己診断は同じように使えます。設定は拡張機能の設定の画面で入れ直してください（送信履歴・未送信は引き継がれません）
+> - v0.13.0 は、Gofile Tab Cleaner が入っているページでは動かず（ツールバーを出さず、未送信も送り直さず）、削除するよう知らせます。入っていないときは今までどおり動き、移ったことを一度だけ知らせます
+> - Gofile Tab Cleaner は Chromium 系のブラウザ（Chrome・Edge・Brave など）用です。Firefox では使えません
+
 GoFile のページにツールバーを追加して、GoFile の URL を JDownloader 2（JD2）へ送るユーザースクリプトです。URL のコピーも、JD2 のクリップボード監視も要りません。
 
 - URL は Click'n'Load（JD2 のローカルの受け口。初期値 `http://127.0.0.1:9666`）で渡します。初期設定ではリンクグラバーの確認を飛ばしてそのままダウンロードを開始します（設定で切り替え可）。
@@ -150,7 +157,7 @@ npx --yes prettier@3.10.1 --check .
 node tools/check-gofile.mjs
 ```
 
-GitHub Actions の「GoFile の依存点」（`.github/workflows/gofile-check.yml`）が毎週月曜に同じものを動かし、✖ があれば失敗して GitHub から通知が来ます。Actions の画面から手動でも動かせます。60 日間リポジトリに動きがないと GitHub が定期実行を止めるので、そのときは Actions の画面から再開します。判定は `test/check-gofile.test.mjs` で確かめています。
+週次の点検は gofile-tab-cleaner に移したので、このリポジトリでは v0.13.0 で止めました（以下は止める前の説明です）。GitHub Actions の「GoFile の依存点」（`.github/workflows/gofile-check.yml`）が毎週月曜に同じものを動かし、✖ があれば失敗して GitHub から通知が来ます。Actions の画面から手動でも動かせます。60 日間リポジトリに動きがないと GitHub が定期実行を止めるので、そのときは Actions の画面から再開します。判定は `test/check-gofile.test.mjs` で確かめています。
 
 ### GoFile への依存点
 
@@ -176,6 +183,8 @@ GoFile の内部の仕組みを使っているので、GoFile の更新で壊れ
 - Console で `[GoFile→JD2]` の出力を見る。
 
 ### gofile-tab-cleaner との約束
+
+> v0.11.0 以降の gofile-tab-cleaner は送る機能を自分で持つので、この知らせは使いません（v0.10 までの gofile-tab-cleaner のための約束です）。
 
 JD2 へ送れたら、そのページに次の知らせを出します（`jdAdd` の最後）。[gofile-tab-cleaner](https://github.com/Hoyomaru/gofile-tab-cleaner) v0.7.0 以降の content script が受け取り、そのコンテンツを「ダウンロード済み」として覚えて、次に開いたタブを閉じます。JD2 のローカル API につながるときは、受け取った時点ではまだ済みにせず、JD2 で落とし終えたのを見届けてから済みにします（知らせの形は同じです）。
 

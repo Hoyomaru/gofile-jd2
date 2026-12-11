@@ -72,9 +72,11 @@ const findElement = (root, pred) => {
  * @param {boolean|'stuck'} [opts.late]  スクリプトが GoFile より遅れて動いたことにする（FileManager はスクリプトより先に作られていて
  *   捕捉できない）。popstate が来たら GoFile のルーターと同じく FileManager を作り直す。'stuck' なら作り直さない
  * @param {string} [opts.hash]  location.hash
+ * @param {boolean} [opts.withExtension]  拡張機能 Gofile Tab Cleaner が入っていることにする
  */
-export async function load({ values = {}, withUi = true, respond, fileManager, late = false, hash = '' } = {}) {
-  const store = structuredClone(values);
+export async function load({ values = {}, withUi = true, respond, fileManager, late = false, hash = '', withExtension = false } = {}) {
+  // 「拡張機能に移りました」の一度だけの知らせは、出したことにしておく（ほかのテストの知らせに混ざらないように）
+  const store = structuredClone({ movedNotice: 1, ...values });
   const menu = {};
   const requests = [];
   const notices = []; // { message, type }
@@ -140,7 +142,8 @@ export async function load({ values = {}, withUi = true, respond, fileManager, l
       addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
       body: null,
       forms,
-      documentElement: {},
+      // withExtension: 拡張機能 Gofile Tab Cleaner が入っている（ブリッジの印がある）
+      documentElement: { dataset: withExtension ? { gofileTabCleanerJd2: '1' } : {} },
       getElementById: (id) => findById(id) ?? null,
       querySelector: (sel) => (fileManager ? ({ '#fm-root': fmRoot, '#fm-toolbar': fmToolbar }[sel] ?? null) : null),
       createElement: fakeElement,
