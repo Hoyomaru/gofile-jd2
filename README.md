@@ -1,11 +1,11 @@
 # GoFile → JD2
 
 > [!IMPORTANT]
-> **この機能は拡張機能 [Gofile Tab Cleaner](https://github.com/Hoyomaru/gofile-tab-cleaner)（v0.11.0 以降）に移りました。** このユーザースクリプトの更新は v0.13.0 が最後です。
+> **この機能は拡張機能 [Gofile JD2 Manager](https://github.com/Hoyomaru/gofile-jd2-manager)（v0.11.0 以降。v0.11.0 は Gofile Tab Cleaner という名前）に移りました。** このユーザースクリプトの更新は v0.13.1 が最後です。
 >
-> - Gofile Tab Cleaner を入れて、Tampermonkey / Violentmonkey から「GoFile → JD2」を削除してください。ツールバー・送り方・未送信・送信履歴・自己診断は同じように使えます。設定は拡張機能の設定の画面で入れ直してください（送信履歴・未送信は引き継がれません）
-> - v0.13.0 は、Gofile Tab Cleaner が入っているページでは動かず（ツールバーを出さず、未送信も送り直さず）、削除するよう知らせます。入っていないときは今までどおり動き、移ったことを一度だけ知らせます
-> - Gofile Tab Cleaner は Chromium 系のブラウザ（Chrome・Edge・Brave など）用です。Firefox では使えません
+> - Gofile JD2 Manager を入れて、Tampermonkey / Violentmonkey から「GoFile → JD2」を削除してください。ツールバー・送り方・未送信・送信履歴・自己診断は同じように使えます。設定は拡張機能の設定の画面で入れ直してください（送信履歴・未送信は引き継がれません）
+> - v0.13.0 以降は、Gofile JD2 Manager が入っているページでは動かず（ツールバーを出さず、未送信も送り直さず）、削除するよう知らせます。入っていないときは今までどおり動き、移ったことを一度だけ知らせます
+> - Gofile JD2 Manager は Chromium 系のブラウザ（Chrome・Edge・Brave など）用です。Firefox では使えません
 
 GoFile のページにツールバーを追加して、GoFile の URL を JDownloader 2（JD2）へ送るユーザースクリプトです。URL のコピーも、JD2 のクリップボード監視も要りません。
 

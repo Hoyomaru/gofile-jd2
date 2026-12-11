@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GoFile → JD2
 // @namespace    gofile-jd2
-// @version      0.13.0
+// @version      0.13.1
 // @description  GoFile のページにツールバーを追加し、GoFile の URL を Click'n'Load で JDownloader 2 へ渡す。中身の取得とフォルダ構造の再現は JD2 の GoFile プラグインに任せる。
 // @author       Hoyomaru
 // @license      MIT
@@ -36,14 +36,18 @@
   const PENDING_ID = 'gm-jd-pending';
   const SENT_ID = 'gm-jd-sent';
 
-  // このスクリプトは拡張機能 Gofile Tab Cleaner（v0.11.0 以降）に移った。
-  //   拡張機能が入っているか（拡張機能のブリッジが document_start で <html data-gofile-tab-cleaner-jd2="1"> を付ける）
-  const extensionPresent = () => document.documentElement?.dataset?.gofileTabCleanerJd2 === '1';
+  // このスクリプトは拡張機能 Gofile JD2 Manager（v0.12.0 以降。v0.11.0 は Gofile Tab Cleaner という名前）に移った。
+  //   拡張機能が入っているか（拡張機能のブリッジが document_start で <html data-gofile-jd2-manager="1"> を付ける。
+  //   v0.11.0 は data-gofile-tab-cleaner-jd2）
+  const extensionPresent = () => {
+    const d = document.documentElement?.dataset;
+    return d?.gofileJd2Manager === '1' || d?.gofileTabCleanerJd2 === '1';
+  };
   //   入っていないときは、移ったことを一度だけ知らせる
   const MOVED_KEY = 'movedNotice';
   const MOVED_MESSAGE =
-    'GoFile → JD2 は拡張機能「Gofile Tab Cleaner」（v0.11.0 以降）に移りました。このスクリプトの更新はこれで最後です。' +
-    'https://github.com/Hoyomaru/gofile-tab-cleaner から入れて、このスクリプトは削除してください';
+    'GoFile → JD2 は拡張機能「Gofile JD2 Manager」に移りました。このスクリプトの更新はこれで最後です。' +
+    'https://github.com/Hoyomaru/gofile-jd2-manager から入れて、このスクリプトは削除してください';
 
   // ---------------------------------------------------------------------------
   // FileManager の捕捉（gofile-enhanced と同じ手法）
@@ -1659,14 +1663,14 @@
     mountBar();
   }
 
-  // 拡張機能 Gofile Tab Cleaner（v0.11.0 以降）が入っているときは、ツールバーはそちらが出すので、このスクリプトは動かない
+  // 拡張機能 Gofile JD2 Manager（v0.11.0 以降）が入っているときは、ツールバーはそちらが出すので、このスクリプトは動かない
   //   （二重にツールバーを出さない・未送信を二重に送り直さない）。拡張機能のブリッジが <html> に付ける印を見る
   const boot = () => {
     if (extensionPresent()) {
       cancelAutoResend();
       showBanner(
         'このスクリプトは使われていません',
-        '拡張機能「Gofile Tab Cleaner」に同じ機能が入っているので、ツールバーはそちらが出します。Tampermonkey / Violentmonkey から「GoFile → JD2」を削除してください。',
+        '拡張機能「Gofile JD2 Manager」に同じ機能が入っているので、ツールバーはそちらが出します。Tampermonkey / Violentmonkey から「GoFile → JD2」を削除してください。',
       );
       return;
     }

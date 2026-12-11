@@ -1,6 +1,6 @@
 # CLAUDE.md — gofile-jd2
 
-> 機能は gofile-tab-cleaner（拡張機能、v0.11.0 以降）に移った。v0.13.0 が最後の版で、新しい機能はここに足さない。直すのは gofile-tab-cleaner の `src/page/`・`src/background/send.ts` の方。
+> 機能は gofile-jd2-manager（拡張機能、v0.11.0 以降。v0.11.0 までの名前は gofile-tab-cleaner）に移った。v0.13.1 が最後の版で、新しい機能はここに足さない。直すのは gofile-jd2-manager の `src/page/`・`src/background/send.ts` の方。
 
 GoFile のページから Click'n'Load で JDownloader 2 へ送る Tampermonkey のユーザースクリプト（`gofile-jd2.user.js` 1 本）。
 使い方は README.md、テスト・lint・GoFile への依存点・gofile-tab-cleaner との約束は README の「開発メモ」にある。触る前にそこを読む。

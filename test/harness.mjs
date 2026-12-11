@@ -72,7 +72,7 @@ const findElement = (root, pred) => {
  * @param {boolean|'stuck'} [opts.late]  スクリプトが GoFile より遅れて動いたことにする（FileManager はスクリプトより先に作られていて
  *   捕捉できない）。popstate が来たら GoFile のルーターと同じく FileManager を作り直す。'stuck' なら作り直さない
  * @param {string} [opts.hash]  location.hash
- * @param {boolean} [opts.withExtension]  拡張機能 Gofile Tab Cleaner が入っていることにする
+ * @param {boolean|'old'} [opts.withExtension]  拡張機能 Gofile JD2 Manager が入っていることにする（'old' なら v0.11.0 の印）
  */
 export async function load({ values = {}, withUi = true, respond, fileManager, late = false, hash = '', withExtension = false } = {}) {
   // 「拡張機能に移りました」の一度だけの知らせは、出したことにしておく（ほかのテストの知らせに混ざらないように）
@@ -142,8 +142,10 @@ export async function load({ values = {}, withUi = true, respond, fileManager, l
       addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
       body: null,
       forms,
-      // withExtension: 拡張機能 Gofile Tab Cleaner が入っている（ブリッジの印がある）
-      documentElement: { dataset: withExtension ? { gofileTabCleanerJd2: '1' } : {} },
+      // withExtension: 拡張機能 Gofile JD2 Manager が入っている（ブリッジの印がある）。'old' なら v0.11.0（Gofile Tab Cleaner）の印
+      documentElement: {
+        dataset: withExtension === 'old' ? { gofileTabCleanerJd2: '1' } : withExtension ? { gofileJd2Manager: '1' } : {},
+      },
       getElementById: (id) => findById(id) ?? null,
       querySelector: (sel) => (fileManager ? ({ '#fm-root': fmRoot, '#fm-toolbar': fmToolbar }[sel] ?? null) : null),
       createElement: fakeElement,
